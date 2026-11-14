@@ -13,7 +13,7 @@ public enum OrbLook {
     /// How many spikes stick out of the orb.
     public static let spikeCount = 42
     /// Spike length, as a fraction of the orb's core radius.
-    public static let spikeHeight: Float = 0.36
+    public static let spikeHeight: Float = 0.75
     /// Angular radius of a spike's soft body on the core sphere, in radians.
     /// Bodies overlap and sum, so neighbouring spikes melt into each other.
     public static let spikeWidth: Float = 0.34
@@ -74,7 +74,7 @@ public enum OrbGeometry {
     /// How far out from the core the clickable disc reaches, as a fraction of
     /// the spike length. Spikes are thin, so their outer part passes clicks
     /// through.
-    public static let hitSpikeFraction: Float = 0.3
+    public static let hitSpikeFraction: Float = 0.14
 
     /// The farthest any surface point can get from the centre, in object units
     /// (the core sphere has radius 1). Noise can overshoot its nominal range a
