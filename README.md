@@ -21,4 +21,6 @@ scripts/bundle.sh
 open .build/ClaudeOrb.app
 ```
 
+The two ways of running it keep separate settings (position, size, level): `swift run` stores them under the `ClaudeOrb` defaults domain, the bundled app under `dev.avegancafe.ClaudeOrb`. `defaults delete ClaudeOrb` resets the first.
+
 The orb appears at the bottom-right of the screen with the menu bar. Drag the ball to move it; clicks around the ball go through to whatever is behind. The menu bar item shows or hides the orb, switches between floating above windows and sitting on the desktop, sets the size (240, 360 or 480pt), and quits.
