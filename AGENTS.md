@@ -1,5 +1,7 @@
 # Agent Instructions
 
+Project context, conventions and how to navigate this repo: read [CLAUDE.md](CLAUDE.md) first.
+
 This project uses **bd** (beads) for issue tracking. Run `bd prime` for full workflow context.
 
 > **Architecture in one line:** Issues live in a local Dolt database

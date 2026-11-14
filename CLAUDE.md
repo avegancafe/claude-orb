@@ -1,6 +1,32 @@
-# Project Instructions for AI Agents
+# Claude Orb
 
-This file provides instructions and context for AI coding agents working on this project.
+A macOS app (still in planning) with a borderless, transparent window. Inside it a semi-matte orange spiky ball rotates and warbles. Its surface shows Claude Code agent sessions: each session claims an **anchor**, raises a **peak** for every question it asks you, and digs a **valley** as it works. Old marks slowly **erode**.
+
+## Where things stand
+
+The repo is in the **wayfinding** phase: decisions get settled before anything is built. There's no app code yet. The plan lives in beads:
+
+- **The map** is the epic labelled `wayfinder:map` (`bd list -l wayfinder:map`). Its body holds the destination, standing notes, decisions so far, the fog (Not yet specified) and what's out of scope. Read it first in any session.
+- **Decision tickets** are the map's children, each labelled `wayfinder:<research|prototype|grilling|task>`. `bd ready` lists the frontier.
+- Before working or editing the map, read [docs/wayfinding.md](docs/wayfinding.md), which covers how wayfinder operations map onto `bd` commands.
+
+## Docs
+
+- [GLOSSARY.md](GLOSSARY.md): the domain terms (session, anchor, peak, valley, pin, erosion). Use these terms exactly in tickets, code and docs. When you settle a new term, add it there.
+- `docs/adr/`: architecture decisions that are hard to reverse. Create it when the first ADR is needed.
+
+## Conventions
+
+- Git: always rebase, never merge, both when updating branches and when landing PRs.
+- Releases build, sign and ship from CI on merge to `main`, never by hand.
+- Shell snippets for Kyle are written in fish syntax.
+- Secrets are set with a CLI command, never pasted into files or set through a web dashboard.
+- The orb is an original design, inspired by the Claude logo's warmth and starburst. It must never reproduce the logo itself.
+- Only one color: semi-matte orange. The single exception is the small Anthropic-red pin on an anchor waiting for the user.
+
+## Build & Test
+
+No code yet. Once the rendering stack is decided ("Which rendering stack draws the orb?"), add the build and test commands here.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
@@ -56,22 +82,3 @@ This protocol applies when ending a Beads implementation workflow. It is subordi
 - Do not commit or push without clear authority from the active profile or the current user request.
 - If a required sync or push is blocked, stop and report the exact command and error.
 <!-- END BEADS INTEGRATION -->
-
-
-## Build & Test
-
-_Add your build and test commands here_
-
-```bash
-# Example:
-# npm install
-# npm test
-```
-
-## Architecture Overview
-
-_Add a brief overview of your project architecture_
-
-## Conventions & Patterns
-
-_Add your project-specific conventions here_
