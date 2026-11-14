@@ -8,17 +8,26 @@ import simd
 /// tune them. Keep them together in this one place so that tuning is a
 /// one-file change.
 public enum OrbLook {
-    // MARK: Spikes
+    // MARK: Spikes (liquid, ferrofluid-like)
 
     /// How many spikes stick out of the orb.
     public static let spikeCount = 42
     /// Spike length, as a fraction of the orb's core radius.
-    public static let spikeHeight: Float = 0.38
-    /// Angular radius of a spike's base on the core sphere, in radians.
-    public static let spikeWidth: Float = 0.42
-    /// Spike sharpness: 1 gives straight cone flanks, above 1 gives concave,
-    /// thorn-like flanks with a sharper tip.
-    public static let spikeSharpness: Float = 2.2
+    public static let spikeHeight: Float = 0.36
+    /// Angular radius of a spike's soft body on the core sphere, in radians.
+    /// Bodies overlap and sum, so neighbouring spikes melt into each other.
+    public static let spikeWidth: Float = 0.34
+    /// The tip's width as a fraction of the body's. Smaller is sharper, but
+    /// the tip always stays rounded.
+    public static let spikeTipNarrowness: Float = 0.38
+    /// How much of a spike's height is the narrow tip rather than the soft body.
+    public static let spikeTipShare: Float = 0.5
+    /// How much each spike swells and shrinks over time, as a fraction of its height.
+    public static let spikePulse: Float = 0.3
+    /// How far each spike sways around its base direction, in radians.
+    public static let spikeSway: Float = 0.07
+    /// How fast spikes swell and sway.
+    public static let spikeMotionSpeed: Float = 0.45
 
     // MARK: Material (one semi-matte orange)
 
@@ -41,11 +50,11 @@ public enum OrbLook {
     /// How far the spin axis leans towards the viewer, in radians.
     public static let axisTilt: Float = 0.35
     /// Warble height, as a fraction of the core radius.
-    public static let warbleAmplitude: Float = 0.045
+    public static let warbleAmplitude: Float = 0.07
     /// How fast the warble churns.
-    public static let warbleSpeed: Float = 0.6
+    public static let warbleSpeed: Float = 0.45
     /// Size of the warble's blobs: higher means smaller, busier blobs.
-    public static let warbleScale: Float = 2.2
+    public static let warbleScale: Float = 1.6
 
     // MARK: Rendering budget
 
@@ -71,7 +80,7 @@ public enum OrbGeometry {
     /// (the core sphere has radius 1). Noise can overshoot its nominal range a
     /// little, hence the 1.5.
     public static var maxRadius: Float {
-        1 + OrbLook.spikeHeight + OrbLook.warbleAmplitude * 1.5
+        1 + OrbLook.spikeHeight * (1 + OrbLook.spikePulse) + OrbLook.warbleAmplitude * 1.5
     }
 
     /// Normalized-device units per object unit.

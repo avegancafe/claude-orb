@@ -12,9 +12,9 @@ using namespace metal;
 struct Uniforms {
     float4x4 model;       // spin and tilt
     float4x4 projection;  // orthographic, fits the orb to the view
-    float4 spike;         // x height, y angular width, z sharpness, w count
+    float4 spike;         // x height, y body angular width, z tip narrowness, w tip share
     float4 warble;        // x amplitude, y speed, z scale, w time (seconds)
-    float4 material;      // x roughness, y specular strength, z ambient
+    float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
 };
@@ -48,49 +48,52 @@ static float gradientNoise(float3 p) {
                mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
 }
 
-// Max with a rounded crease, so neighbouring spikes meet in a smooth valley
-// instead of a jagged seam.
-// The blend narrows to nothing as either side reaches 0, so the bare surface
-// between spikes stays continuous.
-static float smoothMax(float a, float b, float k) {
-    k = min(k, 2.0 * min(a, b));
-    if (k <= 0.0) { return max(a, b); }
-    float h = max(k - abs(a - b), 0.0) / k;
-    return max(a, b) + h * h * k * 0.25;
-}
-
 // Distance from the centre to the surface along unit direction p.
-static float surfaceRadius(float3 p, constant Uniforms &U, const device float4 *spikeDirs) {
-    // Spikes: a cone around each spike direction, taking the tallest one.
-    float spikes = 0.0;
-    uint count = uint(U.spike.w);
+//
+// Each spike is a soft gaussian body with a narrower gaussian tip on top, so
+// it has rounded flanks and a rounded point, like ferrofluid. Spikes are
+// summed rather than max-ed, so neighbours melt into each other like
+// metaballs instead of meeting at a crease. `spikes[i].w` is that spike's
+// current height (it swells and shrinks over time).
+static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *spikes) {
+    float total = 0.0;
+    uint count = uint(U.material.w);
+    float bodyWidth = U.spike.y;
+    float tipWidth = U.spike.y * U.spike.z;
     for (uint i = 0; i < count; i++) {
-        float c = clamp(dot(p, spikeDirs[i].xyz), -1.0, 1.0);
-        float k = saturate(1.0 - acos(c) / U.spike.y);
-        if (k > 0.0) {
-            spikes = smoothMax(spikes, pow(k, U.spike.z), 0.12);
+        float a = acos(clamp(dot(p, spikes[i].xyz), -1.0, 1.0));
+        float xb = a / bodyWidth;
+        if (xb < 2.5) {
+            float body = exp(-3.0 * xb * xb);
+            float xt = a / tipWidth;
+            float tip = exp(-3.0 * xt * xt);
+            total += spikes[i].w * mix(body, tip, U.spike.w);
         }
     }
 
-    // Warble: two layers of noise drifting against each other, so the surface
-    // churns instead of sliding.
+    // Warble: noise whose own coordinates are pushed around by more noise
+    // (domain warping), so the surface gurgles and folds instead of sliding.
     float t = U.warble.w * U.warble.y;
     float3 q = p * U.warble.z;
-    float w = gradientNoise(q + float3(0.0, t, 0.0))
-            + 0.5 * gradientNoise(q * 2.03 + float3(t * 1.3, 0.0, -t * 0.7));
+    float3 warp = float3(gradientNoise(q + float3(0.0, t * 0.7, 0.0)),
+                         gradientNoise(q + float3(5.2, -t * 0.6, 1.3)),
+                         gradientNoise(q + float3(-3.1, 2.7, t * 0.8)));
+    float3 r = q + 0.9 * warp;
+    float w = gradientNoise(r + float3(0.0, t, 0.0))
+            + 0.4 * gradientNoise(r * 2.1 + float3(t * 1.3, 0.0, -t * 0.7));
 
-    return 1.0 + U.spike.x * spikes + U.warble.x * w;
+    return 1.0 + U.spike.x * total + U.warble.x * w;
 }
 
-static float3 surfacePoint(float3 dir, constant Uniforms &U, const device float4 *spikeDirs) {
+static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *spikes) {
     float3 p = normalize(dir);
-    return p * surfaceRadius(p, U, spikeDirs);
+    return p * surfaceRadius(p, U, spikes);
 }
 
 vertex VertexOut orb_vertex(uint vid [[vertex_id]],
                             const device packed_float3 *positions [[buffer(0)]],
                             constant Uniforms &U [[buffer(1)]],
-                            const device float4 *spikeDirs [[buffer(2)]]) {
+                            constant float4 *spikes [[buffer(2)]]) {
     float3 p = normalize(float3(positions[vid]));
 
     // Recompute the normal from the displaced surface by finite differences,
@@ -99,9 +102,9 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
     float3 t1 = normalize(cross(p, helper));
     float3 t2 = cross(p, t1);
     const float e = 0.003;
-    float3 p0 = surfacePoint(p, U, spikeDirs);
-    float3 pa = surfacePoint(p + e * t1, U, spikeDirs);
-    float3 pb = surfacePoint(p + e * t2, U, spikeDirs);
+    float3 p0 = surfacePoint(p, U, spikes);
+    float3 pa = surfacePoint(p + e * t1, U, spikes);
+    float3 pb = surfacePoint(p + e * t2, U, spikes);
     float3 n = normalize(cross(pa - p0, pb - p0));
     if (dot(n, p) < 0.0) { n = -n; }
 

@@ -26,8 +26,7 @@ public final class OrbRenderer {
     private let positionBuffer: MTLBuffer
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
-    private let spikeBuffer: MTLBuffer
-    private let spikeCount: Int
+    private let spikeBases: [SpikeBase]
 
     public init(
         device: MTLDevice,
@@ -68,15 +67,7 @@ public final class OrbRenderer {
         self.indexBuffer = indexBuffer
         indexCount = mesh.indices.count
 
-        let spikes = OrbMesh.spikeDirections(count: OrbLook.spikeCount).map { SIMD4<Float>($0, 0) }
-        spikeCount = spikes.count
-        // Metal rejects zero-length buffers, so always allocate at least one.
-        let spikeBytes = max(spikes.count, 1) * MemoryLayout<SIMD4<Float>>.stride
-        guard let spikeBuffer = device.makeBuffer(length: spikeBytes) else {
-            throw OrbRendererError.resourceCreationFailed("spike buffer")
-        }
-        spikes.withUnsafeBytes { spikeBuffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-        self.spikeBuffer = spikeBuffer
+        spikeBases = SpikeBase.make(count: OrbLook.spikeCount)
     }
 
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
@@ -87,13 +78,16 @@ public final class OrbRenderer {
     public func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float) {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "Orb"
-        var uniforms = Self.uniforms(time: time, aspect: aspect, spikeCount: spikeCount)
+        var uniforms = Self.uniforms(time: time, aspect: aspect, spikeCount: spikeBases.count)
+        // Small enough for setVertexBytes (under 4 KB), so no buffer juggling.
+        var spikes = spikeBases.map { $0.state(at: time) }
+        if spikes.isEmpty { spikes = [.zero] }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
         encoder.setVertexBuffer(positionBuffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
-        encoder.setVertexBuffer(spikeBuffer, offset: 0, index: 2)
+        encoder.setVertexBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
@@ -126,12 +120,49 @@ public final class OrbRenderer {
         return OrbUniforms(
             model: model,
             projection: projection,
-            spike: [OrbLook.spikeHeight, OrbLook.spikeWidth, OrbLook.spikeSharpness, Float(spikeCount)],
+            spike: [OrbLook.spikeHeight, OrbLook.spikeWidth, OrbLook.spikeTipNarrowness, OrbLook.spikeTipShare],
             warble: [OrbLook.warbleAmplitude, OrbLook.warbleSpeed, OrbLook.warbleScale, warbleTime],
-            material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, 0],
+            material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, Float(spikeCount)],
             color: SIMD4<Float>(OrbLook.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0)
         )
+    }
+}
+
+// MARK: - Spike motion
+
+/// One spike's resting direction plus the fixed random phases that make it
+/// swell and sway on its own rhythm, so the orb moves like liquid rather than
+/// pulsing in lockstep.
+struct SpikeBase {
+    var direction: SIMD3<Float>
+    /// Two tangent axes to sway along.
+    var tangentA: SIMD3<Float>
+    var tangentB: SIMD3<Float>
+    var phases: SIMD4<Float>
+    var rates: SIMD4<Float>
+
+    static func make(count: Int) -> [SpikeBase] {
+        var rng = SplitMix64(seed: 0x0_11_C1D)
+        return OrbMesh.spikeDirections(count: count).map { d in
+            let helper: SIMD3<Float> = abs(d.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
+            let a = simd_normalize(simd_cross(d, helper))
+            let b = simd_cross(d, a)
+            let phases = SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * .pi
+            // Rates between 0.6x and 1.4x, so no two spikes stay in step.
+            let rates = SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * 0.4 + 1
+            return SpikeBase(direction: d, tangentA: a, tangentB: b, phases: phases, rates: rates)
+        }
+    }
+
+    /// Direction (xyz) and height multiplier (w) at `time`.
+    func state(at time: Double) -> SIMD4<Float> {
+        // Wrap time so the sines keep full float precision on long runs.
+        let t = Float(time.truncatingRemainder(dividingBy: 10_000)) * OrbLook.spikeMotionSpeed
+        let x = rates * t + phases
+        let swell = 1 + OrbLook.spikePulse * 0.5 * (sin(x.x) + sin(x.y * 1.7))
+        let sway = (tangentA * sin(x.z) + tangentB * sin(x.w * 1.3)) * OrbLook.spikeSway
+        return SIMD4<Float>(simd_normalize(direction + sway), max(swell, 0))
     }
 }
 
