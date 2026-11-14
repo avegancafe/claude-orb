@@ -1,0 +1,75 @@
+#!/usr/bin/perl
+# orb-hook: the Claude Code hook helper for Claude Orb.
+#
+# Claude Code runs this on every hook event it's registered for (see
+# ../hooks/hooks.json), with the event's JSON on stdin. It appends one line to
+# the event file:
+#
+#   {"t":<unix time in ns>,"ppid":<claude's pid>,"event":<the hook JSON>}
+#
+# and nothing else. The orb app tails that file, so the app doesn't have to be
+# running: lines wait on disk and the app replays them when it starts.
+#
+# Rules (from "What can Claude Code hooks tell the orb?"):
+# - Always exit 0 and print nothing. Exit 2 would block the session; any other
+#   failure shows a "hook error" notice in the transcript; stdout would be read
+#   by Claude Code.
+# - Never contact the app or wait on anything but the local append.
+# - One write per line, with O_APPEND, so concurrent sessions never interleave
+#   inside a line.
+#
+# Event file: $CLAUDE_ORB_EVENT_FILE if set, otherwise
+# ~/Library/Application Support/ClaudeOrb/events.jsonl (keep in step with
+# EventFile.swift). It holds prompts and tool output, so it's private to the
+# user (directory 0700, file 0600).
+#
+# Written in perl because it ships with macOS, starts fast and needs no build
+# step inside a plugin. Core modules only.
+
+use strict;
+no warnings;
+use Fcntl qw(O_WRONLY O_APPEND O_CREAT);
+use File::Path qw(make_path);
+use Time::HiRes qw(gettimeofday);
+
+umask 077;
+
+eval {
+    my $path = $ENV{CLAUDE_ORB_EVENT_FILE};
+    unless (defined $path && length $path) {
+        my $home = $ENV{HOME};
+        die unless defined $home && length $home;
+        $path = "$home/Library/Application Support/ClaudeOrb/events.jsonl";
+    }
+
+    local $/;
+    binmode STDIN;
+    my $event = <STDIN>;
+    $event = '' unless defined $event;
+    # Hook JSON is a single object. Raw newlines can only sit between tokens
+    # (inside strings they're escaped), so dropping them keeps it valid and
+    # keeps it on one line.
+    $event =~ s/[\r\n]+//g;
+    $event =~ s/^\s+|\s+$//g;
+    $event = 'null' unless $event =~ /^\{.*\}$/s;
+
+    # Integer nanoseconds: a float would lose precision at this magnitude.
+    my ($seconds, $micros) = gettimeofday();
+    my $t = $seconds * 1000000000 + $micros * 1000;
+    my $line = sprintf('{"t":%d,"ppid":%d,"event":', $t, getppid()) . $event . "}\n";
+
+    (my $dir = $path) =~ s{/[^/]*$}{};
+    make_path($dir) if length $dir && !-d $dir;
+
+    sysopen(my $fh, $path, O_WRONLY | O_APPEND | O_CREAT, 0600) or die;
+    binmode $fh;
+    my ($offset, $length) = (0, length $line);
+    while ($offset < $length) {
+        my $written = syswrite($fh, $line, $length - $offset, $offset);
+        die unless defined $written && $written > 0;
+        $offset += $written;
+    }
+    close $fh;
+};
+
+exit 0;

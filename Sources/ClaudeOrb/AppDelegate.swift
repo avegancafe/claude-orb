@@ -7,8 +7,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var orbView: OrbView!
     // Held strongly: a released status item disappears from the menu bar.
     private var statusItem: NSStatusItem!
+    private let eventLogger = EventLogger()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        eventLogger.start()
+
         let size = settings.size.points
         let frame = OrbPlacement.frame(size: size, saved: settings.placement, screens: NSScreen.orbInfos)
             ?? NSRect(x: 0, y: 0, width: size, height: size)

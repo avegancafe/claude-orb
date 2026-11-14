@@ -2,7 +2,7 @@
 
 A borderless macOS app: a rotating, semi-matte orange spiky ball whose surface grows peaks and valleys as Claude Code sessions ask questions and do work.
 
-Early days. The first slice runs: a spiky orange orb that rotates and warbles in a floating, transparent window, with a menu bar item. It doesn't show any sessions yet. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
+Early days. The orb runs: a spiky orange ball that rotates and warbles in a floating, transparent window, with a menu bar item. Claude Code sessions already reach the app through the `orb-hook` plugin, which logs their events, but they don't change the orb's surface yet. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
 
 ## Build and run
 
@@ -24,3 +24,18 @@ open .build/ClaudeOrb.app
 The two ways of running it keep separate settings (position, size, level): `swift run` stores them under the `ClaudeOrb` defaults domain, the bundled app under `dev.avegancafe.ClaudeOrb`. `defaults delete ClaudeOrb` resets the first.
 
 The orb appears at the bottom-right of the screen with the menu bar. Drag the ball to move it; clicks around the ball go through to whatever is behind. The menu bar item shows or hides the orb, switches between floating above windows and sitting on the desktop, sets the size (240, 360 or 480pt), and quits.
+
+## Connect Claude Code
+
+The `orb-hook` plugin sends Claude Code's session events to the orb. This repo is its own marketplace, called `orb`. While the repo is private, add it from a local checkout, then install the plugin:
+
+```fish
+claude plugin marketplace add ~/workspace/claude-orb
+claude plugin install orb-hook@orb
+```
+
+Once the repo is public, `claude plugin marketplace add avegancafe/claude-orb` works too.
+
+On every hook event it appends one JSON line to `~/Library/Application Support/ClaudeOrb/events.jsonl` (private to your user) and nothing else: it never contacts the app, never blocks a session, and prints nothing. The app reads that file when it starts and follows it while it runs, so it doesn't matter which one starts first. For now the app only logs events by session; run it with `swift run ClaudeOrb` to see them, or `log stream --predicate 'subsystem == "dev.avegancafe.ClaudeOrb"'`.
+
+The file keeps every event's full payload, including prompts and tool output, and nothing trims it yet.
