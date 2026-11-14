@@ -1,0 +1,7 @@
+{
+  "name": "orb-hook",
+  "version": "0.1.0",
+  "description": "Feeds Claude Code session events to the Claude Orb macOS app. Each hook event is appended as one JSON line to a local event file; nothing leaves the Mac.",
+  "author": { "name": "avegancafe" },
+  "repository": "https://github.com/avegancafe/claude-orb"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "orb",
+  "description": "Claude Code plugins for the Claude Orb macOS app.",
+  "owner": { "name": "avegancafe" },
+  "plugins": [
+    {
+      "name": "orb-hook",
+      "source": "./plugin",
+      "description": "Feeds Claude Code session events to the Claude Orb macOS app."
+    }
+  ]
+}

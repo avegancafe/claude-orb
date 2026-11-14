@@ -35,10 +35,17 @@ swift run ClaudeOrb              # run the app from the terminal
 scripts/bundle.sh; and open .build/ClaudeOrb.app   # or as a detached menu bar app
 ```
 
-- **Tests use swift-testing, run through `scripts/test.sh`.** With only the Command Line Tools installed, `Testing.framework` sits outside SwiftPM's search paths, and a bare `swift test` fails with "no such module 'Testing'". The script adds the path. Test files can't `import Foundation` explicitly next to `import Testing`: the CLT ship the `_Testing_Foundation` cross-import overlay without its module. Import a framework that re-exports Foundation (Metal, CoreGraphics) instead, or `@testable import OrbKit`.
+- **Tests use swift-testing, run through `scripts/test.sh`.** With only the Command Line Tools installed, `Testing.framework` sits outside SwiftPM's search paths, and a bare `swift test` fails with "no such module 'Testing'". The script adds the path. It also passes `-disable-cross-import-overlays`, because the CLT ship swift-testing's `_Testing_Foundation` overlay without its module; without that flag, `import Foundation` next to `import Testing` fails to compile.
 - **Shaders are compiled at runtime.** The CLT have no `metal` compiler, so the MSL lives in a Swift raw string (`Sources/OrbKit/OrbShaderSource.swift`) and is built with `makeLibrary(source:options:)`.
 - **Layout:** `Sources/OrbKit` holds everything testable (renderer, look constants, placement maths); `Sources/ClaudeOrb` is the thin AppKit shell (panel, menu bar item, drag, click-through). The offscreen-render test drives the real renderer, so it also proves the shader compiles.
 - **Look values are placeholders**, all in `Sources/OrbKit/OrbLook.swift`. "How does the orb look and move?" tunes them.
+- **Events reach the app through the event file.** The `orb-hook` plugin (`plugin/`, listed by the in-repo marketplace `orb` in `.claude-plugin/marketplace.json`) runs `plugin/bin/orb-hook` on every hook event. It appends one JSON line to `~/Library/Application Support/ClaudeOrb/events.jsonl`, always exits 0 and prints nothing. The app's `EventTail` replays the file on launch, then follows it. `CLAUDE_ORB_EVENT_FILE` overrides the path for both sides; keep the default in step between `orb-hook` and `EventFile.swift`. Plugin names can't start with `claude-` (reserved), hence `orb-hook`. `claude plugin validate .` checks the manifests.
+- **Trying the hooks without installing them:** run a session with the plugin loaded for that session only, pointed at a scratch event file:
+
+  ```fish
+  env CLAUDE_ORB_EVENT_FILE=/tmp/orb-events.jsonl claude -p "read README.md" --plugin-dir plugin --allowedTools Read
+  env CLAUDE_ORB_EVENT_FILE=/tmp/orb-events.jsonl swift run ClaudeOrb   # replays and logs them by session
+  ```
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
