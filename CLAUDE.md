@@ -4,7 +4,7 @@ A macOS app (still in planning) with a borderless, transparent window. Inside it
 
 ## Where things stand
 
-The repo is in the **wayfinding** phase: decisions get settled before anything is built. There's no app code yet. The plan lives in beads:
+The repo is in the **wayfinding** phase: decisions get settled before anything is built. Building has started alongside it as a walking skeleton (epic "Orb walking skeleton"); slice 1 is a floating Metal orb in a menu bar app, with no marks yet. The plan lives in beads:
 
 - **The map** is the epic labelled `wayfinder:map` (`bd list -l wayfinder:map`). Its body holds the destination, standing notes, decisions so far, the fog (Not yet specified) and what's out of scope. Read it first in any session.
 - **Decision tickets** are the map's children, each labelled `wayfinder:<research|prototype|grilling|task>`. `bd ready` lists the frontier.
@@ -26,7 +26,19 @@ The repo is in the **wayfinding** phase: decisions get settled before anything i
 
 ## Build & Test
 
-No code yet. Once the rendering stack is decided ("Which rendering stack draws the orb?"), add the build and test commands here.
+A SwiftPM package that builds with the Command Line Tools alone; no Xcode project.
+
+```fish
+swift build                      # build everything
+scripts/test.sh                  # run the tests (use this, not bare `swift test`)
+swift run ClaudeOrb              # run the app from the terminal
+scripts/bundle.sh; and open .build/ClaudeOrb.app   # or as a detached menu bar app
+```
+
+- **Tests use swift-testing, run through `scripts/test.sh`.** With only the Command Line Tools installed, `Testing.framework` sits outside SwiftPM's search paths, and a bare `swift test` fails with "no such module 'Testing'". The script adds the path. Test files can't `import Foundation` explicitly next to `import Testing`: the CLT ship the `_Testing_Foundation` cross-import overlay without its module. Import a framework that re-exports Foundation (Metal, CoreGraphics) instead, or `@testable import OrbKit`.
+- **Shaders are compiled at runtime.** The CLT have no `metal` compiler, so the MSL lives in a Swift raw string (`Sources/OrbKit/OrbShaderSource.swift`) and is built with `makeLibrary(source:options:)`.
+- **Layout:** `Sources/OrbKit` holds everything testable (renderer, look constants, placement maths); `Sources/ClaudeOrb` is the thin AppKit shell (panel, menu bar item, drag, click-through). The offscreen-render test drives the real renderer, so it also proves the shader compiles.
+- **Look values are placeholders**, all in `Sources/OrbKit/OrbLook.swift`. "How does the orb look and move?" tunes them.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:1105d646 -->
 ## Beads Issue Tracker
