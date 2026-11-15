@@ -8,9 +8,10 @@ import Testing
 struct OffscreenRenderTests {
     struct Pixel { var r, g, b, a: UInt8 }
 
-    static func render(size: Int, time: Double) throws -> (pixel: (Int, Int) -> Pixel, size: Int) {
+    static func render(size: Int, time: Double, marks: [Mark] = []) throws -> (pixel: (Int, Int) -> Pixel, size: Int) {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+        renderer.marks = marks
         let texture = try renderer.renderOffscreen(width: size, height: size, time: time)
         var bytes = [UInt8](repeating: 0, count: size * size * 4)
         texture.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)

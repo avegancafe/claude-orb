@@ -18,6 +18,7 @@ struct Uniforms {
     float4 warbleDetail;  // x octaves, y lacunarity, z gain, w per-octave speed-up
     float4 flow;          // x warble warp, y flank warp, z wave source count, w flank ring reach
     float4 wave;          // x amplitude, y wavenumber, z phase
+    float4 marks;         // x mark count, y valley ripple wavenumber, z peak width, w valley width
     float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
@@ -26,6 +27,10 @@ struct Uniforms {
 // Buffer 2 ("shape") holds, per frame: for each spike, its body (xyz
 // direction, w height multiplier) then its tip (xyz direction, w width
 // multiplier); then each wave source (xyz direction, w phase offset).
+//
+// Buffer 3 ("marks") holds three entries per mark: anchor (xyz) and peak
+// height (w); peak tip direction (xyz) and valley depth (w); valley ripple
+// height (x), ripple phase (y) and how strongly it clears spikes (z).
 
 struct VertexOut {
     float4 position [[position]];
@@ -135,26 +140,70 @@ static float waveField(float3 p, constant Uniforms &U, constant float4 *shape) {
     return U.wave.x * total;
 }
 
-// Distance from the centre to the surface along unit direction p: the core
-// sphere plus one term per kind of shape. Marks will join as more terms.
-static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape) {
-    float3 flow = flowField(p, U);
-    float3 spikeP = normalize(p + U.flow.y * flow);
-    return 1.0
-         + U.spike.x * spikeField(spikeP, U, shape)
-         + U.warble.x * warbleField(p, flow, U)
-         + waveField(p, U, shape);
+// Marks: each session's peak in the middle of its valley. Returns the height
+// they add (x) and how much of the spikes they leave standing (y, 0...1): a
+// mark clears the spikes out of its valley so its peak reads as a mark, not
+// as one more spike.
+//
+// A working valley ripples with rings spreading from its centre. A waiting
+// peak's twitch is already in its height and tip direction (worked out on
+// the CPU).
+// PROVISIONAL: "How do sessions shape the terrain?"
+static float2 markField(float3 p, constant Uniforms &U, constant float4 *marks) {
+    uint count = uint(U.marks.x);
+    float peakWidth = U.marks.z;
+    float valleyWidth = U.marks.w;
+    float reachCos = cos(min(2.5 * valleyWidth, 3.14159));
+    float height = 0.0;
+    float keep = 1.0;
+    for (uint i = 0; i < count; i++) {
+        float4 m0 = marks[3 * i];
+        float4 m1 = marks[3 * i + 1];
+        float4 m2 = marks[3 * i + 2];
+        float c = dot(p, m0.xyz);
+        if (c < reachCos) { continue; }
+        float a = acos(clamp(c, -1.0, 1.0));
+        float xv = a / valleyWidth;
+        float valleyShape = exp(-3.0 * xv * xv);
+
+        // Ripple rings fade in away from the centre (no dimple under the
+        // peak) and out towards the valley's rim.
+        float ring = 2.0 * 2.71828 * xv * xv * exp(-2.0 * xv * xv);
+        float ripple = m2.x * ring * sin(U.marks.y * a - m2.y);
+
+        float at = acos(clamp(dot(p, m1.xyz), -1.0, 1.0));
+        float xp = at / peakWidth;
+        float peak = m0.w * exp(-3.0 * xp * xp);
+
+        height += peak - m1.w * valleyShape + ripple;
+        keep *= 1.0 - m2.z * valleyShape;
+    }
+    return float2(height, keep);
 }
 
-static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape) {
+// Distance from the centre to the surface along unit direction p: the core
+// sphere plus one term per kind of shape.
+static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape, constant float4 *marks) {
+    float3 flow = flowField(p, U);
+    float3 spikeP = normalize(p + U.flow.y * flow);
+    float2 mark = markField(p, U, marks);
+    return 1.0
+         + mark.y * U.spike.x * spikeField(spikeP, U, shape)
+         + U.warble.x * warbleField(p, flow, U)
+         + waveField(p, U, shape)
+         + mark.x;
+}
+
+static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape, constant float4 *marks) {
     float3 p = normalize(dir);
-    return p * surfaceRadius(p, U, shape);
+    return p * surfaceRadius(p, U, shape, marks);
 }
 
 vertex VertexOut orb_vertex(uint vid [[vertex_id]],
                             const device packed_float3 *positions [[buffer(0)]],
                             constant Uniforms &U [[buffer(1)]],
-                            constant float4 *shape [[buffer(2)]]) {
+                            constant float4 *shape [[buffer(2)]],
+                            constant float4 *marks [[buffer(3)]]) {
     float3 p = normalize(float3(positions[vid]));
 
     // Recompute the normal from the displaced surface by finite differences,
@@ -163,9 +212,9 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
     float3 t1 = normalize(cross(p, helper));
     float3 t2 = cross(p, t1);
     const float e = 0.003;
-    float3 p0 = surfacePoint(p, U, shape);
-    float3 pa = surfacePoint(p + e * t1, U, shape);
-    float3 pb = surfacePoint(p + e * t2, U, shape);
+    float3 p0 = surfacePoint(p, U, shape, marks);
+    float3 pa = surfacePoint(p + e * t1, U, shape, marks);
+    float3 pb = surfacePoint(p + e * t2, U, shape, marks);
     float3 n = normalize(cross(pa - p0, pb - p0));
     if (dot(n, p) < 0.0) { n = -n; }
 

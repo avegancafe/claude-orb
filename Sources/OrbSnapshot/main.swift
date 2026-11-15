@@ -2,10 +2,13 @@
 // transparent background, so look changes can be compared side by side.
 //
 //     swift run -c release OrbSnapshot docs/look/after-t0.png 0 720 [frames]
+//     swift run OrbSnapshot docs/look/marks.png 2 720 --demo-marks
 //
 // Arguments: output path, time in seconds (default 0), side in pixels (default
 // 720). With a frame count, it also times that many frames and prints the
-// average, to check a look change against the all-day budget.
+// average, to check a look change against the all-day budget. With
+// `--demo-marks`, four made-up sessions mark the side facing the viewer:
+// waiting, working, done, and done four days ago (eroded).
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -13,7 +16,8 @@ import Metal
 import OrbKit
 import UniformTypeIdentifiers
 
-let args = CommandLine.arguments
+let demoMarks = CommandLine.arguments.contains("--demo-marks")
+let args = CommandLine.arguments.filter { $0 != "--demo-marks" }
 guard args.count >= 2 else {
     FileHandle.standardError.write("usage: OrbSnapshot <out.png> [time] [size]\n".data(using: .utf8)!)
     exit(2)
@@ -27,6 +31,7 @@ guard let device = MTLCreateSystemDefaultDevice() else {
     exit(1)
 }
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+if demoMarks { renderer.marks = demoSessionMarks(at: time) }
 let texture = try renderer.renderOffscreen(width: side, height: side, time: time)
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
@@ -85,4 +90,29 @@ if args.count > 4, let frames = Int(args[4]), frames > 0 {
     last?.waitUntilCompleted()
     let seconds = Date().timeIntervalSince(start)
     print(String(format: "%.3f ms per frame over %d frames, back to back", seconds / Double(frames) * 1000, frames))
+}
+
+/// Four made-up sessions on the side facing the viewer at `time`.
+func demoSessionMarks(at time: Double) -> [Mark] {
+    let now = Date()
+    func session(
+        _ id: String, view: SIMD3<Float>, state: LiveState, questions: Int, workMinutes: Double, idleDays: Double
+    ) -> OrbSession {
+        let d = OrbRenderer.objectDirection(forView: view, time: time)
+        var s = OrbSession(
+            id: id, anchor: SIMD3<Double>(Double(d.x), Double(d.y), Double(d.z)),
+            at: now.addingTimeInterval(-idleDays * 86_400 - 3600), parentPID: 0, cwd: nil)
+        s.lastEventAt = now.addingTimeInterval(-idleDays * 86_400)
+        s.liveState = state
+        s.questionCount = questions
+        s.workSeconds = workMinutes * 60
+        return s
+    }
+    let sessions = [
+        session("demo-waiting", view: [-0.86, 0.30, 0.42], state: .waiting, questions: 4, workMinutes: 5, idleDays: 0),
+        session("demo-working", view: [0.40, 0.30, 0.87], state: .working, questions: 1, workMinutes: 90, idleDays: 0),
+        session("demo-done", view: [-0.30, -0.86, 0.42], state: .done, questions: 6, workMinutes: 30, idleDays: 0),
+        session("demo-eroded", view: [0.78, -0.48, 0.40], state: .done, questions: 6, workMinutes: 30, idleDays: 4),
+    ]
+    return OrbMarks.marks(from: sessions, now: now)
 }

@@ -3,8 +3,8 @@ import OrbKit
 import os
 
 /// Follows the event file, logs every event by session and feeds them to a
-/// `SessionStore`, logging each live-state change once replay is done. Nothing
-/// reaches the orb's surface yet.
+/// `SessionStore`, logging each live-state change once replay is done. The orb
+/// reads the store for its marks (see `AppDelegate`).
 ///
 /// Also keeps the history file: loads it at launch and seeds the store with it
 /// (anchors stay where they were), replays the event file on top (events the

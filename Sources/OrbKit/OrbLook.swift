@@ -118,6 +118,52 @@ public enum OrbLook {
     /// How fast the wave sources wander over the orb, in radians per second.
     public static let waveSourceDrift: Float = 0.05
 
+    // MARK: Marks (peaks, valleys and erosion at session anchors)
+
+    // PROVISIONAL: "How do sessions shape the terrain?"
+    // Every value in this section is a placeholder until that decision is settled.
+
+    /// Most sessions whose marks are drawn at once: the most recently active ones.
+    public static let maxMarks = 64
+    /// The tallest a peak gets, as a fraction of the core radius. Kept below
+    /// the tallest spike, so marks never push the orb past its view.
+    public static let peakMaxHeight: Float = 0.6
+    /// Questions it takes a peak to reach about 63% of its full height. Each
+    /// later question adds less.
+    public static let peakGrowthQuestions: Float = 3
+    /// Angular radius of a peak, in radians. Narrow, so it reads as a point.
+    public static let peakWidth: Float = 0.09
+    /// Valley depth per e-fold of work minutes: depth = this × ln(1 + minutes).
+    public static let valleyDepthPerLogMinute: Float = 0.05
+    /// The deepest a valley gets, as a fraction of the core radius.
+    public static let valleyMaxDepth: Float = 0.2
+    /// Angular radius of a valley, in radians. Wider than a peak, which sits
+    /// in its centre.
+    public static let valleyWidth: Float = 0.36
+    /// How much a mark clears the spikes out of its valley, 0...1, scaled by
+    /// how big the mark is. Keeps peaks distinct from the decorative spikes.
+    public static let markSpikeClearing: Float = 1
+    /// Time for erosion to halve a mark, in seconds.
+    public static let erosionHalfLife: Double = 3 * 24 * 3600
+    /// Marks eroded below this fraction of their full size aren't drawn.
+    public static let markFadeThreshold: Float = 0.01
+
+    /// Waiting: how much a peak's height jitters, as a fraction of its height.
+    public static let peakTwitchHeight: Float = 0.14
+    /// Waiting: how far a peak's tip jerks sideways, in radians.
+    public static let peakTwitchLean: Float = 0.02
+    /// Waiting: how fast the twitch jitters, in radians per second. Quick on purpose.
+    public static let peakTwitchSpeed: Float = 9
+    /// Waiting: how often twitches come in bursts, in radians per second.
+    public static let peakTwitchBurstRate: Float = 0.9
+
+    /// Working: height of the rings rippling across a valley, as a fraction of the core radius.
+    public static let valleyRippleAmplitude: Float = 0.014
+    /// Working: distance between the valley's ripple rings, in radians.
+    public static let valleyRippleLength: Float = 0.1
+    /// Working: how fast the rings spread outwards, in radians per second.
+    public static let valleyRippleSpeed: Float = 0.06
+
     // MARK: Rendering budget
 
     /// Icosphere subdivision level. 6 gives about 41k vertices, enough for
@@ -152,7 +198,11 @@ public enum OrbGeometry {
         }
         // Crests from different sources rarely line up, so two crests' worth.
         let waves = OrbLook.waveAmplitude * Float(min(OrbLook.waveSourceCount, 2))
-        return 1 + tallestSpike + OrbLook.warbleAmplitude * warbleLayers * 1.5 + waves
+        // Marks clear the spikes around them and peaks stay below the tallest
+        // spike, so only a working valley's ripple can add height.
+        let peak = OrbLook.peakMaxHeight * (1 + OrbLook.peakTwitchHeight)
+        let terrain = max(tallestSpike, peak) + OrbLook.valleyRippleAmplitude
+        return 1 + terrain + OrbLook.warbleAmplitude * warbleLayers * 1.5 + waves
     }
 
     /// Normalized-device units per object unit.
