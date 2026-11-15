@@ -212,9 +212,11 @@ public final class OrbRenderer {
         into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float,
         wallTime: Double? = nil, spinTime: Double? = nil
     ) {
-        let drawnMarks = Array(marks.prefix(OrbLook.maxMarks))
+        var drawnMarks = Array(marks.prefix(OrbLook.maxMarks))
         // Step the fluid to now: towers chase their magnets, waves spread.
         fluid.advance(to: wallTime ?? time, marks: drawnMarks)
+        // Towers whose marks dropped out are still snapping back: draw them too.
+        drawnMarks = Array((drawnMarks + fluid.lingeringMarks).prefix(OrbLook.maxMarks))
         var heights: [String: Float] = [:]
         for mark in drawnMarks { heights[mark.sessionID] = fluid.towerHeight(mark.sessionID) }
         towerHeights = heights

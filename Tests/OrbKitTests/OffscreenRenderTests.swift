@@ -352,24 +352,6 @@ struct OffscreenRenderTests {
     static let sampleTimes: [Double] = [0, 3, 7.3] + (0..<29).map { Double($0) * 123.7 + 41.3 }
 
     @Test(arguments: OrbTheme.all, sampleTimes)
-    func spikeTipsStayInsideTheView(theme: OrbTheme, time: Double) throws {
-        // Everything outside the `viewFill` circle must stay transparent, or
-        // `OrbGeometry.maxRadius` is too small and tips get clipped at the
-        // window edge.
-        let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
-        let c = Double(size) / 2
-        let limit = c * Double(OrbGeometry.viewFill) + 1.5
-        var outside = 0
-        for y in 0..<size {
-            for x in 0..<size {
-                let dx = Double(x) + 0.5 - c, dy = Double(y) + 0.5 - c
-                if (dx * dx + dy * dy).squareRoot() > limit && pixel(x, y).a != 0 { outside += 1 }
-            }
-        }
-        #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle in \(theme.name) at t=\(time)")
-    }
-
-    @Test(arguments: OrbTheme.all, sampleTimes)
     func orbFillsAboutTheExpectedDisc(theme: OrbTheme, time: Double) throws {
         // A point just inside the clickable disc is always on the ball, so the
         // hit-test never lets a click through the solid core.

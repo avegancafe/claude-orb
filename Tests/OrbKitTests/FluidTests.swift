@@ -100,6 +100,38 @@ struct FluidTests {
         #expect(abs(heights.last!) < 0.01)
     }
 
+    @Test func aShortSessionStillSnapsBackWhenItsMarkDropsOut() {
+        // As the app runs it: session → marks → fluid. A session with a
+        // second of work leaves too small a valley to be drawn, so its mark
+        // leaves the list the moment it goes done; its tower must still
+        // snap back rather than vanish.
+        let fluid = Self.fluid()
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        var session = OrbSession(id: "short", anchor: [0, 0.6, 0.8], at: start, parentPID: 0, cwd: nil)
+        session.liveState = .working
+        session.workSeconds = 1
+        func marks(_ t: Double) -> [Mark] {
+            OrbMarks.marks(from: [session], now: Date(timeIntervalSinceReferenceDate: t))
+        }
+        for t in stride(from: 1000.0, through: 1002, by: 0.25) { fluid.advance(to: t, marks: marks(t)) }
+        let standing = fluid.towerHeight("short")
+        #expect(standing > 0.2)
+        session.liveState = .done
+        #expect(marks(1002).isEmpty, "the test needs the mark to drop out")
+        var lowest: Float = 1, energy = 0.0
+        for t in stride(from: 1002.0 + 1.0 / 60, through: 1004, by: 1.0 / 60) {
+            fluid.advance(to: t, marks: marks(t))
+            lowest = min(lowest, fluid.towerHeight("short"))
+            energy = max(energy, fluid.energy)
+            if t < 1002.2 { #expect(fluid.lingeringMarks.map(\.sessionID) == ["short"]) }
+        }
+        #expect(lowest < -0.02, "the tower never dipped: it vanished instead of snapping back")
+        #expect(energy > 0, "the snap-back sent no wave")
+        // Once it has settled, it's forgotten.
+        for t in stride(from: 1004.0, through: 1012, by: 0.5) { fluid.advance(to: t, marks: marks(t)) }
+        #expect(fluid.lingeringMarks.isEmpty)
+    }
+
     @Test func itStaysStableOverALongBusyRun() {
         // Several towers coming and going, yanked and fluttering, for a minute
         // at the shipped grid and step: bounded, never blowing up.
@@ -198,6 +230,21 @@ struct FluidRenderTests {
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: 4, theme: theme)
         let reaches = (0..<64).map { Self.reach(pixel, size: size, angle: Double($0) / 64 * 2 * .pi) }
         #expect(reaches.max()! - reaches.min()! <= 2, "silhouette varies \(reaches.min()!)...\(reaches.max()!) px")
+    }
+
+    @Test func aTowerWhoseMarkDropsOutIsStillDrawnSnappingBack() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+        let anchor = OrbRenderer.objectDirection(forView: [0, 0, 1], time: 1000.2)
+        renderer.marks = [Mark(anchor: anchor, pull: 0.5, valley: 0, liveState: .working, phase: 0.2, sessionID: "s")]
+        _ = try renderer.renderOffscreen(width: 64, height: 64, time: 1000)
+        renderer.marks = []
+        let (gone, size) = try OffscreenRenderTests.pixels(renderer: renderer, size: 128, time: 1000.2)
+        let (bare, _) = try OffscreenRenderTests.render(size: 128, time: 1000.2)
+        #expect(renderer.towerHeights["s"].map { abs($0) > 0.01 } == true)
+        let c = size / 2
+        let changed = MarkRenderTests.patchDifference(gone, bare, centre: (c, c), radius: 10)
+        #expect(changed > 2, "the snapping-back tower wasn't drawn: \(changed)")
     }
 
     @Test(arguments: OrbTheme.all)
