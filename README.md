@@ -2,7 +2,7 @@
 
 A borderless macOS app: a rotating ball of orange fluid. Each ongoing Claude Code session pulls a tower up out of it, as if a magnet were above, and every change sends waves across the surface.
 
-Early days, but the first version works end to end. A ferrofluid-like orange ball rotates in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each ongoing session claims an anchor where its magnet pulls up a tower, growing with the work done and yanked by every question. When the session goes done the tower snaps back and leaves a valley that erodes over time. Nothing moves the fluid on its own: the waves come from these events, then settle. A waiting session gets a small red pin; click the pin to open its peek. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
+Early days, but the first version works end to end. A ferrofluid-like orange ball rotates in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each ongoing session claims an anchor where its magnet pulls up a tower, growing with the work done and yanked by every question. When the session goes done the tower snaps back and leaves a valley that erodes over time. Apart from a small raindrop every few seconds, nothing moves the fluid on its own: the waves come from these events, then settle. A waiting session gets a small red pin; click the pin to open its peek. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
 
 ## Build and run
 
@@ -23,7 +23,7 @@ open .build/ClaudeOrb.app
 
 The two ways of running it keep separate settings (position, size, level): `swift run` stores them under the `ClaudeOrb` defaults domain, the bundled app under `dev.avegancafe.ClaudeOrb`. `defaults delete ClaudeOrb` resets the first.
 
-The orb appears at the bottom-right of the screen with the menu bar. Drag the ball to move it; clicks around the ball go through to whatever is behind. The menu bar item shows or hides the orb, switches between floating above windows and sitting on the desktop, sets the size (240, 360 or 480pt), and quits.
+The orb appears at the bottom-right of the screen with the menu bar. Drag the ball to move it; click its bare surface to send a ripple across the fluid, bigger the harder you press on a Force Touch trackpad. Clicks around the ball go through to whatever is behind. The menu bar item shows or hides the orb, switches between floating above windows and sitting on the desktop, sets the size (240, 360 or 480pt), and quits.
 
 ## Connect Claude Code
 

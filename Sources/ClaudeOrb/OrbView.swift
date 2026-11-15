@@ -40,9 +40,9 @@ final class OrbView: MTKView, MTKViewDelegate {
     private var lastDrawnSize: CGSize = .zero
     /// Set when the marks change, so the next tick draws them.
     private var needsPose = true
-    /// Rings spreading from under the pointer, and when the last one started.
-    private var hoverRings: [HoverRing] = []
-    private var lastHoverRingTime = -Double.infinity
+    /// The click being pressed, if any: it ripples the fluid where it lands,
+    /// as hard as it's pressed, unless it turns into a drag or is on a pin.
+    private var clickRipple = ClickRipple()
 
     private let renderer: OrbRenderer
     private let commandQueue: MTLCommandQueue
@@ -112,7 +112,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         }
         let newStep = clock.tick(
             elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate }, spinPaused: pausesRotation)
-        updateHoverRings(at: now - startTime)
+        if let impulse = clickRipple.tick(time: now - startTime) { renderer.fluid.poke(impulse) }
         // On twos: a tick inside the same step would draw the same pose again,
         // so it skips the GPU and the last frame stays on screen. A continuous
         // theme gets a new pose every tick.
@@ -161,6 +161,24 @@ final class OrbView: MTKView, MTKViewDelegate {
         mouseDownLocation = NSEvent.mouseLocation
         mouseDownOrigin = window?.frame.origin ?? .zero
         isDragging = false
+        // A press on the bare ball ripples it (a moment later, unless it
+        // turns into a drag); one on a pin opens the peek instead.
+        let inView = convert(event.locationInWindow, from: nil)
+        let onBall = OrbGeometry.isOnBall(inView, viewSize: bounds.size)
+        let direction = onBall
+            ? OrbPins.surfaceDirection(
+                at: inView, spinTime: clock.spinTime, viewSize: bounds.size,
+                rotationSpeed: theme.motion.rotationSpeed)
+            : nil
+        clickRipple.pressed(at: direction, onPin: pin(at: inView) != nil, time: CACurrentMediaTime() - startTime)
+    }
+
+    /// Force Touch trackpads report how hard the press is: a firmer press
+    /// (or a force click) makes a bigger ripple.
+    override func pressureChange(with event: NSEvent) {
+        if let impulse = clickRipple.pressureChanged(event.pressure, stage: event.stage) {
+            renderer.fluid.poke(impulse)
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -170,6 +188,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         if !isDragging {
             guard hypot(dx, dy) >= dragThreshold else { return }
             isDragging = true
+            clickRipple.dragged()
         }
         var frame = window.frame
         frame.origin = NSPoint(x: mouseDownOrigin.x + dx, y: mouseDownOrigin.y + dy)
@@ -187,6 +206,7 @@ final class OrbView: MTKView, MTKViewDelegate {
             mouseDownLocation = nil
             isDragging = false
         }
+        if let impulse = clickRipple.released() { renderer.fluid.poke(impulse) }
         if isDragging {
             onMoved?()
         }
@@ -200,7 +220,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         }
     }
 
-    // MARK: Pins and the hover ripple
+    // MARK: Pins
 
     /// The pin under `point` (this view's coordinates), if any.
     private func pin(at point: NSPoint) -> PinSpot? {
@@ -210,21 +230,4 @@ final class OrbView: MTKView, MTKViewDelegate {
             rotationSpeed: theme.motion.rotationSpeed)
     }
 
-    /// While the pointer rests on the ball, starts a ring under it every
-    /// `hoverRingInterval`, and forgets rings that have finished.
-    private func updateHoverRings(at time: Double) {
-        hoverRings.removeAll { $0.isOver(at: time) }
-        defer { renderer.hoverRings = hoverRings }
-        guard let window, time - lastHoverRingTime >= OrbLook.hoverRingInterval else { return }
-        let inView = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        guard
-            OrbGeometry.isOnBall(inView, viewSize: bounds.size),
-            let origin = OrbPins.surfaceDirection(
-                at: inView, spinTime: clock.spinTime, viewSize: bounds.size,
-                rotationSpeed: theme.motion.rotationSpeed)
-        else { return }
-        hoverRings.append(HoverRing(origin: origin, startTime: time))
-        if hoverRings.count > OrbLook.maxHoverRings { hoverRings.removeFirst() }
-        lastHoverRingTime = time
-    }
 }

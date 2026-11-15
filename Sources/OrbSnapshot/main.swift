@@ -9,7 +9,7 @@
 // average, to check a look change against the all-day budget. With
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
 // waiting (with its red pin), working, done, and done four days ago
-// (eroded). With `--demo-hover`, a hover ripple spreads from the middle.
+// (eroded).
 // `--theme cel` picks a theme (default ferrofluid); a stepped theme's time is
 // held to the start of its step, as the app does.
 //
@@ -17,16 +17,19 @@
 // plays a few seconds of events through it first and renders the end:
 // `--scenario towers` raises three working and waiting towers on the side
 // facing the viewer, with work coming in and a question; `--scenario
-// snapback` ends a long session 0.35 s before the frame, mid snap-back.
+// snapback` ends a long session 0.35 s before the frame, mid snap-back;
+// `--scenario rain` renders 0.35 s after the latest raindrop to land on the
+// side facing the viewer (so the frame's time moves to then); `--scenario
+// click` presses the middle of the ball firmly 0.2 s before the frame.
 import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
 import OrbKit
+import simd
 import UniformTypeIdentifiers
 
 let demoMarks = CommandLine.arguments.contains("--demo-marks")
-let demoHover = CommandLine.arguments.contains("--demo-hover")
 var themeID = OrbTheme.default.id
 var rest = Array(CommandLine.arguments)
 if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
@@ -60,19 +63,18 @@ guard let device = MTLCreateSystemDefaultDevice() else {
 }
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
 if demoMarks { renderer.marks = demoSessionMarks(at: time) }
-if demoHover {
-    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time, rotationSpeed: theme.motion.rotationSpeed)
-    renderer.hoverRings = [HoverRing(origin: middle, startTime: time - 0.35)]
-}
+var frameTime = time
 switch scenario {
 case nil: break
 case "towers": playTowers(renderer, until: time)
 case "snapback": playSnapBack(renderer, until: time)
+case "rain": frameTime = playRain(renderer, before: time)
+case "click": playClick(renderer, until: time)
 default:
-    FileHandle.standardError.write("unknown scenario \(scenario!); towers or snapback\n".data(using: .utf8)!)
+    FileHandle.standardError.write("unknown scenario \(scenario!); towers, snapback, rain or click\n".data(using: .utf8)!)
     exit(2)
 }
-let texture = try renderer.renderOffscreen(width: side, height: side, time: time)
+let texture = try renderer.renderOffscreen(width: side, height: side, time: frameTime)
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
 texture.getBytes(&bytes, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
@@ -210,4 +212,28 @@ func playSnapBack(_ renderer: OrbRenderer, until time: Double) {
     play(renderer, from: end - 2, to: time) { t in
         [scenarioMark("snap", view: view, at: time, state: t < end ? .working : .done, ended: t >= end, minutes: 60)]
     }
+}
+
+/// No sessions; renders 0.35 s after the latest raindrop before `time` that
+/// lands on the side facing the viewer. Returns that moment.
+func playRain(_ renderer: OrbRenderer, before time: Double) -> Double {
+    let motion = renderer.theme.motion
+    let drops = Raindrops(interval: motion.raindropInterval).drops(after: time - 120, through: time)
+    let facing = drops.last { drop in
+        let view = OrbRenderer.objectDirection(forView: [0, 0, 1], time: drop.time + 0.35, rotationSpeed: motion.rotationSpeed)
+        return simd_dot(view, drop.direction) > 0.75
+    }
+    let landed = facing?.time ?? time
+    renderer.fluid.advance(to: landed - 3, marks: [])
+    play(renderer, from: landed - 3, to: landed + 0.35) { _ in [] }
+    return landed + 0.35
+}
+
+/// No sessions; a firm trackpad press in the middle of the ball 0.2 s before `time`.
+func playClick(_ renderer: OrbRenderer, until time: Double) {
+    let motion = renderer.theme.motion
+    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - 0.2, rotationSpeed: motion.rotationSpeed)
+    renderer.fluid.advance(to: time - 0.2, marks: [])
+    renderer.fluid.poke(ClickRipple.Impulse(direction: middle, share: ClickRipple.share(pressure: 0.8, stage: 1)))
+    play(renderer, from: time - 0.2, to: time) { _ in [] }
 }

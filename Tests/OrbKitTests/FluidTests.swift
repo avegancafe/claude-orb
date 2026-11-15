@@ -8,7 +8,15 @@ import Testing
 struct FluidTests {
     static let levels = OrbMesh.icosphereLevels(subdivisions: OrbLook.meshSubdivisions)
 
-    static func fluid() -> OrbFluid { OrbFluid(renderLevels: levels, motion: .standard) }
+    /// The standard fluid without raindrops, so a test sees only what it
+    /// does itself. `RainTests` turn them on.
+    static let dry: OrbTheme.Motion = {
+        var m = OrbTheme.Motion.standard
+        m.raindropStrength = 0
+        return m
+    }()
+
+    static func fluid(_ motion: OrbTheme.Motion = dry) -> OrbFluid { OrbFluid(renderLevels: levels, motion: motion) }
 
     static let anchor = simd_normalize(SIMD3<Float>(0.3, 0.5, 0.8))
 

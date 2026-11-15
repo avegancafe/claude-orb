@@ -13,9 +13,8 @@ struct Uniforms {
     float4x4 model;       // spin and tilt
     float4x4 projection;  // orthographic, fits the orb to the view
     float4 tower;         // x body angular width, y tip narrowness, z tip share, w valley width
-    float4 marks;         // x mark count, y cos of a mark's reach, z how far round a mark the hover ripple stays out
+    float4 marks;         // x mark count, y cos of a mark's reach
     float4 pin;           // rgb pin colour
-    float4 hover;         // x hover ring count, y ring half-width
     float4 material;      // z ambient
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
@@ -58,8 +57,7 @@ struct Uniforms {
 // Buffer 3 ("marks") holds two entries per mark: anchor (xyz) and tower
 // height (w); tower tip direction (xyz) and valley mound height (w).
 //
-// Buffer 4 ("hover") holds two entries per hover ring: origin (xyz) and ring
-// radius (w); ring height (x). Buffer 5 ("pins") holds one entry per pin:
+// Buffer 5 ("pins") holds one entry per pin:
 // anchor (xyz) and the stem's base along it (w). Buffer 6 ("surface") holds
 // the displaced surface, worked out once a frame by `orb_radius` and
 // `orb_normals`.
@@ -81,19 +79,17 @@ struct SurfaceVertex {
 };
 
 // Marks: each session's tower and the valley its pulling left. Returns the
-// height they add (x), and how much of the hover ripple they let through
-// (y, 0...1): none round a mark, so the pointer never moves one.
+// height they add.
 //
 // A tower is a soft body with a narrower tip on top, like ferrofluid under
 // a magnet; its tip leans with its bounce. A valley is a low mound inside a
 // shallow moat holding the same volume (a 2D Ricker wavelet).
 // PROVISIONAL: "How do sessions shape the terrain?"
-static float2 markField(float3 p, constant Uniforms &U, constant float4 *marks) {
+static float markField(float3 p, constant Uniforms &U, constant float4 *marks) {
     uint count = uint(U.marks.x);
     float width = U.tower.x;
     float sigma = U.tower.w;
     float height = 0.0;
-    float hoverKeep = 1.0;
     for (uint i = 0; i < count; i++) {
         float4 m0 = marks[2 * i];
         float4 m1 = marks[2 * i + 1];
@@ -110,45 +106,22 @@ static float2 markField(float3 p, constant Uniforms &U, constant float4 *marks) 
 
         float u = a * a / (2.0 * sigma * sigma);
         height += m1.w * (1.0 - u) * exp(-u);
-
-        float present = saturate(max(abs(m0.w), m1.w) * 50.0);
-        hoverKeep *= 1.0 - present * smoothstep(1.6 * U.marks.z, 0.9 * U.marks.z, a);
     }
-    return float2(height, hoverKeep);
-}
-
-// Hover ripple: a single crisp ring (one crest between two shallow troughs)
-// racing out from under the pointer. Unlike a working valley's fine, steady
-// rings it is one pulse at a time, wide-ranging and fast.
-static float hoverField(float3 p, constant Uniforms &U, constant float4 *hover) {
-    uint count = uint(U.hover.x);
-    float total = 0.0;
-    for (uint i = 0; i < count; i++) {
-        float4 h0 = hover[2 * i];
-        float height = hover[2 * i + 1].x;
-        float d = acos(clamp(dot(p, h0.xyz), -1.0, 1.0));
-        float x = (d - h0.w) / U.hover.y;
-        if (abs(x) > 3.0) { continue; }
-        float nearCentre = 1.0 - exp(-(d * d) / 0.01);
-        total += height * (1.0 - 2.0 * x * x) * exp(-x * x) * nearCentre;
-    }
-    return total;
+    return height;
 }
 
 // Pass 1: each render-mesh point displaced to the surface: the core sphere,
-// the marks, the waves, and the hover ripple on the bare surface.
+// the marks and the waves.
 kernel void orb_radius(uint vid [[thread_position_in_grid]],
                        const device packed_float3 *positions [[buffer(0)]],
                        constant Uniforms &U [[buffer(1)]],
                        const device float *waves [[buffer(2)]],
                        constant float4 *marks [[buffer(3)]],
-                       constant float4 *hover [[buffer(4)]],
                        device SurfaceVertex *surface [[buffer(6)]],
                        constant uint &count [[buffer(7)]]) {
     if (vid >= count) { return; }
     float3 p = normalize(float3(positions[vid]));
-    float2 mark = markField(p, U, marks);
-    float r = 1.0 + mark.x + waves[vid] + mark.y * hoverField(p, U, hover);
+    float r = 1.0 + markField(p, U, marks) + waves[vid];
     surface[vid].position = float4(p * r, 1.0);
 }
 

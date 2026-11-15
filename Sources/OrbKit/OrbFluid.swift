@@ -209,6 +209,17 @@ public final class OrbFluid {
             towers[id] = tower
         }
 
+        // Raindrops landing this step, and clicks since the last one.
+        if motion.raindropStrength > 0 {
+            for drop in Raindrops(interval: motion.raindropInterval).drops(after: t - Double(dt), through: t) {
+                push(at: drop.direction, strength: motion.raindropStrength, radius: OrbLook.raindropRadius)
+            }
+        }
+        for poke in pokes {
+            push(at: poke.direction, strength: motion.clickStrength * poke.share, radius: OrbLook.clickRadius)
+        }
+        pokes = []
+
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
         // debug builds (the tests) ranges and checked subscripts cost far more.
@@ -247,6 +258,41 @@ public final class OrbFluid {
                 }
             }
         }
+    }
+
+    /// A sharp downward push round `direction`: the surface's speed drops by
+    /// up to `strength` there, falling off over `radius`. Not round a mark:
+    /// drops and clicks move only the bare surface.
+    private func push(at direction: SIMD3<Float>, strength: Float, radius: Float) {
+        let centre = simd_normalize(direction)
+        let reach = cos(min(3 * radius, .pi))
+        let clear = OrbLook.markClearance
+        let anchors = towers.values.map(\.mark.anchor)
+        for i in points.indices {
+            let c = simd_dot(points[i], centre)
+            guard c >= reach else { continue }
+            let x = acos(min(c, 1)) / radius
+            var weight = exp(-x * x)
+            for anchor in anchors {
+                let a = acos(min(max(simd_dot(points[i], anchor), -1), 1))
+                weight *= Self.smoothstep(clear, clear * 1.4, a)
+            }
+            speed[i] -= strength * weight
+        }
+    }
+
+    static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// Clicks waiting for the next step: where, and how hard (a share of the
+    /// theme's `clickStrength`).
+    private var pokes: [ClickRipple.Impulse] = []
+
+    /// A click ripple: pushes the surface at `impulse.direction` on the next step.
+    public func poke(_ impulse: ClickRipple.Impulse) {
+        pokes.append(impulse)
     }
 
     // MARK: Reading it

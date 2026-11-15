@@ -4,7 +4,7 @@ import simd
 import Testing
 @testable import OrbKit
 
-/// Pins: where they project, what a click hits, and the hover ripple's ring.
+/// Pins: where they project and what a click hits.
 struct PinTests {
     static let view = CGSize(width: 300, height: 300)
 
@@ -78,18 +78,9 @@ struct PinTests {
         #expect(simd_dot(centre, facing) > 0.9999)
         #expect(OrbPins.surfaceDirection(at: CGPoint(x: 2, y: 2), spinTime: 0, viewSize: Self.view) == nil)
     }
-
-    @Test func aHoverRingSpreadsAndEnds() {
-        let ring = HoverRing(origin: [0, 0, 1], startTime: 10)
-        let early = ring.shaderData(at: 10.2), late = ring.shaderData(at: 11)
-        #expect(late[0].w > early[0].w)
-        #expect(late[1].x < OrbLook.hoverRingAmplitude)
-        #expect(!ring.isOver(at: 11))
-        #expect(ring.isOver(at: 10 + OrbLook.hoverRingLifetime))
-    }
 }
 
-/// Pins and the hover ripple on the real render.
+/// Pins on the real render.
 @Suite(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
 struct PinRenderTests {
     typealias Pixel = OffscreenRenderTests.Pixel
@@ -125,46 +116,5 @@ struct PinRenderTests {
         let mark = Mark(anchor: anchor, pull: 0.3, valley: 0.05, liveState: state, phase: 0.5)
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [mark])
         #expect(Self.redPixels(pixel, size: size) == 0)
-    }
-
-    @Test func theHoverRippleMovesTheBareSurfaceButNotAMark() throws {
-        let time = 2.0
-        let centre = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
-        // Young enough that the ring is still well inside a valley's width.
-        let ring = HoverRing(origin: centre, startTime: time - 0.14)
-        let device = try #require(MTLCreateSystemDefaultDevice())
-        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
-        let size = 128
-
-        func image(_ rings: [HoverRing], _ marks: [Mark]) throws -> [UInt8] {
-            renderer.hoverRings = rings
-            renderer.marks = marks
-            let texture = try renderer.renderOffscreen(width: size, height: size, time: time)
-            var bytes = [UInt8](repeating: 0, count: size * size * 4)
-            texture.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
-            return bytes
-        }
-        /// Pixels that differ within 6 px of the centre: the ring, and well
-        /// inside a valley there (about 0.24 rad at this size).
-        func difference(_ a: [UInt8], _ b: [UInt8]) -> Int {
-            var count = 0
-            for y in (size / 2 - 6)...(size / 2 + 6) {
-                for x in (size / 2 - 6)...(size / 2 + 6) {
-                    let dx = x - size / 2, dy = y - size / 2
-                    guard dx * dx + dy * dy <= 36 else { continue }
-                    let i = (y * size + x) * 4
-                    if a[i..<(i + 4)] != b[i..<(i + 4)] { count += 1 }
-                }
-            }
-            return count
-        }
-
-        let bare = try difference(image([], []), image([ring], []))
-        #expect(bare > 20, "the hover ring barely changed the bare surface: \(bare)")
-
-        // A mark right under the ring keeps it out of its valley entirely.
-        let mark = Mark(anchor: centre, pull: 0.3, valley: 0.05, liveState: .done, phase: 0)
-        let marked = try difference(image([], [mark]), image([ring], [mark]))
-        #expect(marked == 0, "the hover ring moved a mark: \(marked) pixels")
     }
 }

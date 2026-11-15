@@ -35,6 +35,9 @@ struct ThemePhysicsTests {
 
     /// Wave energy left `after` seconds past a snap-back's peak, as a share of the peak.
     static func waveRetention(_ motion: OrbTheme.Motion, after: Double = 2) -> Double {
+        // Without raindrops, so only the tower's waves are measured.
+        var motion = motion
+        motion.raindropStrength = 0
         let fluid = OrbFluid(renderLevels: levels, motion: motion)
         let mark = FluidTests.mark(.working)
         fluid.advance(to: 0, marks: [mark])

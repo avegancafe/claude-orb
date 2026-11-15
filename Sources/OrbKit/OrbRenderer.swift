@@ -9,7 +9,6 @@ struct OrbUniforms {
     var tower: SIMD4<Float>
     var marks: SIMD4<Float>
     var pin: SIMD4<Float>
-    var hover: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -91,8 +90,6 @@ public final class OrbRenderer {
     /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
-    /// Rings spreading from under the pointer. Finished ones are skipped.
-    public var hoverRings: [HoverRing] = []
 
     public convenience init(
         device: MTLDevice,
@@ -211,8 +208,7 @@ public final class OrbRenderer {
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
     /// colour with alpha 0 so everything around the orb stays transparent.
     /// - Parameters:
-    ///   - time: seconds since the animation started; drives the spin and the
-    ///     hover ripple.
+    ///   - time: seconds since the animation started; drives the spin.
     ///   - aspect: drawable width / height.
     ///   - wallTime: now, in seconds since the reference date: the clock the
     ///     fluid runs on, as marks' events are. Leave it out to use `time`
@@ -231,11 +227,8 @@ public final class OrbRenderer {
         var heights: [String: Float] = [:]
         for mark in drawnMarks { heights[mark.sessionID] = fluid.towerHeight(mark.sessionID) }
         towerHeights = heights
-        let rings = hoverRings.filter { !$0.isOver(at: time) }.suffix(OrbLook.maxHoverRings)
-        var hoverData = rings.flatMap { $0.shaderData(at: time) }
-        if hoverData.isEmpty { hoverData = [.zero] }
         var uniforms = Self.uniforms(
-            time: time, aspect: aspect, markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime,
+            time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass))
         uniforms.style.w = breathShare(marks: drawnMarks)
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
@@ -265,7 +258,6 @@ public final class OrbRenderer {
         radius.setBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         radius.setBuffer(waveBuffer, offset: 0, index: 2)
         radius.setBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
-        radius.setBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
         radius.setBuffer(surfaceBuffer, offset: 0, index: 6)
         radius.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 7)
         radius.dispatchThreads(threads, threadsPerThreadgroup: Self.group(radiusPipeline))
@@ -420,7 +412,7 @@ public final class OrbRenderer {
     }
 
     static func uniforms(
-        time: Double, aspect: Float, markCount: Int = 0, hoverCount: Int = 0,
+        time: Double, aspect: Float, markCount: Int = 0,
         spinTime: Double? = nil, theme: OrbTheme = .default, styleTime: Double? = nil,
         viewport: SIMD2<Float> = [1, 1]
     ) -> OrbUniforms {
@@ -447,10 +439,8 @@ public final class OrbRenderer {
             model: model,
             projection: projection,
             tower: [OrbLook.towerWidth * theme.towerWidthScale, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
-            // The hover ripple is kept out to here round a mark.
-            marks: [Float(markCount), cos(min(reach, .pi)), max(OrbLook.towerWidth * 1.5, OrbLook.valleyWidth * 1.8), 0],
+            marks: [Float(markCount), cos(min(reach, .pi)), 0, 0],
             pin: SIMD4<Float>(OrbLook.pinColor, 0),
-            hover: [Float(hoverCount), OrbLook.hoverRingWidth, 0, 0],
             material: [0, 0, theme.ambient, 0],
             color: SIMD4<Float>(theme.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),

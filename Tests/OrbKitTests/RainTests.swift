@@ -1,0 +1,175 @@
+import simd
+import Testing
+@testable import OrbKit
+
+/// Raindrops and the click ripple: impulses into the wave simulation.
+struct RainTests {
+    // MARK: Raindrops
+
+    @Test func raindropsComeEveryFewSecondsAtIrregularMoments() {
+        let rain = Raindrops(interval: OrbLook.raindropInterval)
+        let drops = rain.drops(after: 0, through: 3600)
+        #expect(drops == rain.drops(after: 0, through: 3600))
+        let gaps = zip(drops.dropFirst(), drops).map { $0.time - $1.time }
+        // 3 to 8 seconds apart with the defaults...
+        for gap in gaps { #expect(gap >= 3 - 1e-9 && gap <= 8 + 1e-9, "gap \(gap)") }
+        // ...and not on a beat.
+        #expect(gaps.min()! < 3.5 && gaps.max()! > 7.5)
+        // Asking for part of the hour gives the same drops there.
+        #expect(rain.drops(after: 1000, through: 1100) == drops.filter { $0.time > 1000 && $0.time <= 1100 })
+    }
+
+    @Test func raindropsLandAllOverTheOrb() {
+        let drops = Raindrops(interval: OrbLook.raindropInterval).drops(after: 0, through: 36_000)
+        for drop in drops { #expect(abs(simd_length(drop.direction) - 1) < 1e-4) }
+        let mean = drops.reduce(SIMD3<Float>.zero) { $0 + $1.direction } / Float(drops.count)
+        #expect(simd_length(mean) < 0.05)
+    }
+
+    @Test func aRaindropIsALittlePingNotASplash() {
+        // Its energy, against a question's yank on a standing tower.
+        let wet = FluidTests.fluid(.standard)
+        wet.advance(to: 0, marks: [])
+        let drop = Raindrops(interval: OrbLook.raindropInterval).drops(after: 0, through: 20)[0]
+        var rain = 0.0
+        for t in stride(from: 0.05, through: drop.time + 1, by: 0.05) {
+            wet.advance(to: t, marks: [])
+            rain = max(rain, wet.energy)
+        }
+        let fluid = FluidTests.fluid()
+        let mark = FluidTests.mark(.working, questions: [1])
+        fluid.advance(to: 0, marks: [mark])
+        let question = FluidTests.peakEnergy(fluid, from: 0.1, to: 3, marks: [mark])
+        #expect(rain > 0)
+        #expect(rain < question / 5, "raindrop \(rain), question \(question)")
+    }
+
+    @Test func withNoSessionsOnlyRaindropsMoveTheFluidAndItStaysCalm() {
+        let fluid = FluidTests.fluid(.standard)
+        var most = 0.0, moved = false
+        for t in stride(from: 0.0, through: 60, by: 0.25) {
+            fluid.advance(to: t, marks: [])
+            most = max(most, fluid.energy)
+            if fluid.energy > 0 { moved = true }
+        }
+        #expect(moved)
+        for h in fluid.renderHeights() { #expect(abs(h) < OrbLook.waveMaxHeight * 0.5) }
+        #expect(most < 5)
+    }
+
+    // MARK: Clicks into the fluid
+
+    static func clickEnergy(_ share: Float, at direction: SIMD3<Float>, marks: [Mark] = []) -> Double {
+        let fluid = FluidTests.fluid()
+        fluid.advance(to: 0, marks: marks)
+        fluid.poke(ClickRipple.Impulse(direction: direction, share: share))
+        return FluidTests.peakEnergy(fluid, from: 0.1, to: 1.5, marks: marks)
+    }
+
+    @Test func aHarderClickMakesABiggerRipple() {
+        let soft = Self.clickEnergy(0.3, at: [0, 0, 1])
+        let firm = Self.clickEnergy(1, at: [0, 0, 1])
+        #expect(soft > 0)
+        #expect(firm > 4 * soft)
+    }
+
+    @Test func aClickMovesOnlyTheBareSurface() {
+        // Right on a tower: no push at all. Just beside it: only the faint
+        // edge of the push, out past the tower's clearance.
+        let mark = FluidTests.mark(.done, ended: false, anchor: [0, 0, 1])
+        let away = simd_normalize(SIMD3<Float>(1, 0, 0.2))
+        let full = Self.clickEnergy(1, at: away)
+        #expect(Self.clickEnergy(1, at: [0, 0, 1], marks: [mark]) == 0)
+        let beside = simd_normalize(SIMD3<Float>(0.2, 0, 1))
+        #expect(Self.clickEnergy(1, at: beside, marks: [mark]) < full * 1e-3)
+        // Well away from it, the full ripple.
+        #expect(Self.clickEnergy(1, at: away, marks: [mark]) > full * 0.9)
+    }
+
+    // MARK: Per theme
+
+    @Test(arguments: OrbTheme.all)
+    func everyThemeRainsGentlyAndClicksHarder(theme: OrbTheme) {
+        let m = theme.motion
+        #expect((3...10).contains(m.raindropInterval))
+        #expect(m.raindropStrength > 0)
+        // A click's push (its strength over its wider area) outweighs a drop's.
+        let drop = m.raindropStrength * OrbLook.raindropRadius * OrbLook.raindropRadius
+        let click = m.clickStrength * OrbLook.clickRadius * OrbLook.clickRadius
+        #expect(click > 3 * drop)
+    }
+}
+
+/// The click ripple's press logic: when it fires, how hard, and when it doesn't.
+struct ClickRippleTests {
+    static let point = SIMD3<Float>(0, 0, 1)
+
+    @Test func pressureMapsToStrengthWithAForceClickBoostAndAMouseFallback() {
+        let shares = stride(from: Float(0), through: 1, by: 0.1).map { ClickRipple.share(pressure: $0, stage: 1) }
+        for (later, earlier) in zip(shares.dropFirst(), shares) { #expect(later > earlier) }
+        #expect(shares.first! == OrbLook.clickLightShare)
+        #expect(abs(shares.last! - 1) < 1e-6)
+        // A force click (stage 2) is noticeably bigger than the firmest normal press.
+        #expect(ClickRipple.share(pressure: 1, stage: 2) >= 1.5 * ClickRipple.share(pressure: 1, stage: 1))
+        // A mouse reports no pressure: a fixed medium strength.
+        #expect(ClickRipple.share(pressure: nil, stage: 1) == OrbLook.clickMouseShare)
+        #expect(OrbLook.clickMouseShare > OrbLook.clickLightShare && OrbLook.clickMouseShare < 1)
+    }
+
+    @Test func aMouseClickFiresOnceAMomentAfterThePress() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: Self.point, onPin: false, time: 10)
+        #expect(ripple.tick(time: 10 + OrbLook.clickCommitDelay / 2) == nil)
+        let fired = ripple.tick(time: 10 + OrbLook.clickCommitDelay)
+        #expect(fired == ClickRipple.Impulse(direction: Self.point, share: OrbLook.clickMouseShare))
+        #expect(ripple.tick(time: 11) == nil)
+        #expect(ripple.released() == nil)
+    }
+
+    @Test func aQuickClickFiresOnRelease() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: Self.point, onPin: false, time: 10)
+        #expect(ripple.released() != nil)
+        #expect(ripple.tick(time: 11) == nil)
+    }
+
+    @Test func aDragNeverRipples() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: Self.point, onPin: false, time: 10)
+        _ = ripple.pressureChanged(0.7, stage: 1)
+        ripple.dragged()
+        #expect(ripple.tick(time: 11) == nil)
+        #expect(ripple.pressureChanged(1, stage: 2) == nil)
+        #expect(ripple.released() == nil)
+    }
+
+    @Test func aPinClickNeverRipples() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: Self.point, onPin: true, time: 10)
+        #expect(ripple.tick(time: 11) == nil)
+        #expect(ripple.released() == nil)
+    }
+
+    @Test func aClickOffTheBallNeverRipples() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: nil, onPin: false, time: 10)
+        #expect(ripple.tick(time: 11) == nil)
+        #expect(ripple.released() == nil)
+    }
+
+    @Test func pressingHarderAfterItFiredAddsTheDifference() {
+        var ripple = ClickRipple()
+        ripple.pressed(at: Self.point, onPin: false, time: 10)
+        _ = ripple.pressureChanged(0.2, stage: 1)
+        let first = ripple.tick(time: 10.1)
+        #expect(first?.share == ClickRipple.share(pressure: 0.2, stage: 1))
+        // Easing off adds nothing...
+        #expect(ripple.pressureChanged(0.1, stage: 1) == nil)
+        // ...pressing harder adds the difference, and a force click more.
+        let harder = ripple.pressureChanged(0.8, stage: 1)
+        #expect(abs((harder?.share ?? 0) - (ClickRipple.share(pressure: 0.8, stage: 1) - first!.share)) < 1e-6)
+        let force = ripple.pressureChanged(0.8, stage: 2)
+        #expect((force?.share ?? 0) > 0)
+        #expect(ripple.released() == nil)
+    }
+}

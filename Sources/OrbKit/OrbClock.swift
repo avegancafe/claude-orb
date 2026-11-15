@@ -4,8 +4,9 @@
 /// one (Ferrofluid) moves continuously.
 ///
 /// It drives all three of the renderer's clocks together, on the same tick:
-/// - `time`: spikes, drops, warble, flank rings and the hover ripple;
-/// - `wallTime`: the clock marks' kicks, twitch and valley ripple run on;
+/// - `time`: seconds since the animation started;
+/// - `wallTime`: the clock the fluid runs on (towers, waves, raindrops,
+///   clicks), as session events are;
 /// - `spinTime`: the rotation, which holds still while a peek is open.
 ///
 /// When stepped, the three values are exactly the same throughout a step, so
