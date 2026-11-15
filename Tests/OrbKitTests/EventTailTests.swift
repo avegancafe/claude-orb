@@ -98,6 +98,58 @@ struct EventTailTests {
         tail.stop()
     }
 
+    /// Writes events through the real orb-hook with a tiny size cap, so it rotates.
+    static func hookWrite(_ ids: [String], to url: URL, maxBytes: Int) throws {
+        let env = [EventFile.environmentKey: url.path, "CLAUDE_ORB_EVENT_FILE_MAX_BYTES": "\(maxBytes)"]
+        for id in ids {
+            _ = try OrbHookTests.run(
+                stdin: Data(#"{"session_id":"\#(id)","hook_event_name":"Stop"}"#.utf8), environment: env)
+        }
+    }
+
+    @Test func survivesRotationWhileFollowing() async throws {
+        let url = try Self.tempFile()
+        let (tail, collector) = Self.makeTail(url)
+        tail.start()
+        #expect(try await Self.eventually { collector.caughtUp })
+
+        // About four events per file, so this rotates several times.
+        let ids = (0..<20).map { "r\($0)" }
+        for id in ids {
+            try Self.hookWrite([id], to: url, maxBytes: 400)
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(try await Self.eventually { collector.events.count >= ids.count })
+        #expect(collector.events.map(\.sessionID) == ids, "every event once, in order, across rotations")
+        #expect(FileManager.default.fileExists(atPath: EventFile.rotatedURL(for: url).path))
+        tail.stop()
+    }
+
+    @Test func replayOnLaunchIncludesTheRotatedFile() async throws {
+        let url = try Self.tempFile()
+        let ids = (0..<6).map { "p\($0)" }
+        try Self.hookWrite(ids, to: url, maxBytes: 400)  // rotates once
+        let rotatedCount = try String(contentsOf: EventFile.rotatedURL(for: url), encoding: .utf8)
+            .split(separator: "\n").count
+        #expect(rotatedCount > 0 && rotatedCount < ids.count)
+
+        let (tail, collector) = Self.makeTail(url)
+        tail.start()
+        #expect(try await Self.eventually { collector.caughtUp })
+        #expect(collector.events.map(\.sessionID) == ids, "old file first, then the current one")
+        tail.stop()
+    }
+
+    @Test func replaysTheRotatedFileWhenTheCurrentOneIsMissing() async throws {
+        let url = try Self.tempFile()
+        try Self.line(session: "only-old").write(to: EventFile.rotatedURL(for: url), atomically: false, encoding: .utf8)
+        let (tail, collector) = Self.makeTail(url)
+        tail.start()
+        #expect(try await Self.eventually { collector.caughtUp })
+        #expect(collector.events.map(\.sessionID) == ["only-old"])
+        tail.stop()
+    }
+
     @Test func followsAReplacedFile() async throws {
         let url = try Self.tempFile()
         try Self.line(session: "first").write(to: url, atomically: false, encoding: .utf8)

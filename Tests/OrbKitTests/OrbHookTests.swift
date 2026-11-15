@@ -120,4 +120,137 @@ struct OrbHookTests {
         let sessions = Set(lines.compactMap { OrbEvent.parse(line: $0)?.sessionID })
         #expect(sessions.count == count, "every line should parse whole")
     }
+
+    // MARK: Allowlist
+
+    /// Runs one event through the hook and returns the raw line it wrote.
+    static func recorded(_ event: String) throws -> String {
+        let file = try tempDir().appendingPathComponent("events.jsonl")
+        let run = try run(stdin: Data(event.utf8), environment: [EventFile.environmentKey: file.path])
+        #expect(run.status == 0 && run.stdout.isEmpty && run.stderr.isEmpty)
+        let lines = try lines(file)
+        #expect(lines.count == 1)
+        return String(decoding: lines.first ?? Data(), as: UTF8.self)
+    }
+
+    static func eventObject(_ line: String) throws -> [String: Any] {
+        let object = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        return try #require(object?["event"] as? [String: Any])
+    }
+
+    @Test func promptNeverReachesTheFile() throws {
+        let line = try Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"UserPromptSubmit","cwd":"/w","prompt":"PROMPT-SECRET-123",
+             "session_title":"TITLE-SECRET","transcript_path":"/Users/x/.claude/projects/p/s.jsonl"}
+            """#)
+        #expect(!line.contains("PROMPT-SECRET-123"))
+        #expect(!line.contains("TITLE-SECRET"))
+        #expect(!line.contains("transcript_path"))
+        #expect(Set(try Self.eventObject(line).keys) == ["session_id", "hook_event_name", "cwd"])
+    }
+
+    @Test func toolResponseNeverReachesTheFile() throws {
+        let line = try Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Read","tool_use_id":"t1",
+             "tool_input":{"file_path":"/secret/INPUT-PATH"},
+             "tool_response":{"file":{"content":"RESPONSE-SECRET-456"}},"duration_ms":42}
+            """#)
+        #expect(!line.contains("RESPONSE-SECRET-456"))
+        #expect(!line.contains("INPUT-PATH"))
+        let event = try Self.eventObject(line)
+        #expect(Set(event.keys) == ["session_id", "hook_event_name", "tool_name", "duration_ms"])
+        #expect(event["duration_ms"] as? Int == 42)
+    }
+
+    @Test func otherToolInputNeverReachesTheFile() throws {
+        let line = try Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash",
+             "tool_input":{"command":"echo BASH-SECRET-789","questions":[{"question":"NOT-A-REAL-QUESTION"}]}}
+            """#)
+        #expect(!line.contains("BASH-SECRET-789"))
+        #expect(!line.contains("NOT-A-REAL-QUESTION"), "only AskUserQuestion keeps question text")
+        #expect(Set(try Self.eventObject(line).keys) == ["session_id", "hook_event_name", "tool_name"])
+    }
+
+    @Test func askUserQuestionTextReachesTheFile() throws {
+        let line = try Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion",
+             "tool_input":{"questions":[
+               {"question":"Which branch should I rebase onto?","header":"Branch",
+                "options":[{"label":"main","description":"OPTION-DETAIL"}],"multiSelect":false},
+               {"question":"Run the tests first?","options":[]}]}}
+            """#)
+        let event = try Self.eventObject(line)
+        #expect(event["questions"] as? [String] == ["Which branch should I rebase onto?", "Run the tests first?"])
+        #expect(!line.contains("OPTION-DETAIL"))
+        let parsed = try #require(OrbEvent.parse(line: Data(line.utf8)))
+        #expect(parsed.questions.count == 2)
+    }
+
+    @Test func keepsEachEventsTellingField() throws {
+        let start = try Self.eventObject(Self.recorded(
+            #"{"session_id":"s","hook_event_name":"SessionStart","source":"resume","model":"m","context_tokens":5}"#))
+        #expect(start["source"] as? String == "resume" && start["model"] == nil && start["context_tokens"] == nil)
+        let end = try Self.eventObject(Self.recorded(
+            #"{"session_id":"s","hook_event_name":"SessionEnd","reason":"clear"}"#))
+        #expect(end["reason"] as? String == "clear")
+        let note = try Self.eventObject(Self.recorded(
+            #"{"session_id":"s","hook_event_name":"Notification","notification_type":"idle_prompt","message":"MSG-SECRET"}"#))
+        #expect(note["notification_type"] as? String == "idle_prompt" && note["message"] == nil)
+        let failure = try Self.eventObject(Self.recorded(
+            #"{"session_id":"s","hook_event_name":"StopFailure","error":"rate_limit","error_details":"DETAILS"}"#))
+        #expect(failure["error"] as? String == "rate_limit" && failure["error_details"] == nil)
+        let stop = try Self.eventObject(Self.recorded(
+            #"{"session_id":"s","hook_event_name":"Stop","last_assistant_message":"REPLY-SECRET","background_tasks":[]}"#))
+        #expect(Set(stop.keys) == ["session_id", "hook_event_name"])
+    }
+
+    @Test func unknownFutureFieldsStayOut() throws {
+        let line = try Self.recorded(
+            #"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Edit","brand_new_field":"FUTURE-SECRET"}"#)
+        #expect(!line.contains("FUTURE-SECRET"))
+    }
+
+    // MARK: Rotation
+
+    @Test func rotatesPastTheSizeCapKeepingOneOldFile() throws {
+        let file = try Self.tempDir().appendingPathComponent("events.jsonl")
+        let rotated = EventFile.rotatedURL(for: file)
+        let env = [EventFile.environmentKey: file.path, "CLAUDE_ORB_EVENT_FILE_MAX_BYTES": "1000"]
+        var written: [String] = []
+        for i in 0..<40 {
+            let id = "s\(i)"
+            written.append(id)
+            _ = try Self.run(stdin: Data(#"{"session_id":"\#(id)","hook_event_name":"Stop"}"#.utf8), environment: env)
+        }
+        let current = try Self.lines(file).compactMap { OrbEvent.parse(line: $0)?.sessionID }
+        let old = try Self.lines(rotated).compactMap { OrbEvent.parse(line: $0)?.sessionID }
+        // Only two files ever exist, the current one stays near the cap, and
+        // what's kept is the newest events, in order, with nothing duplicated.
+        let files = try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path)
+        #expect(Set(files) == ["events.jsonl", "events.1.jsonl", "events.jsonl.lock"])
+        #expect(try Data(contentsOf: file).count < 1000 + 200)
+        #expect(old + current == Array(written.suffix(old.count + current.count)))
+        #expect(!old.isEmpty && !current.isEmpty)
+    }
+
+    @Test func concurrentWritersRotateCleanly() async throws {
+        let file = try Self.tempDir().appendingPathComponent("events.jsonl")
+        // About 90 bytes a line, so 30 lines rotate two or three times.
+        let env = [EventFile.environmentKey: file.path, "CLAUDE_ORB_EVENT_FILE_MAX_BYTES": "1000"]
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<30 {
+                group.addTask {
+                    _ = try Self.run(
+                        stdin: Data(#"{"session_id":"c\#(i)","hook_event_name":"Stop"}"#.utf8), environment: env)
+                }
+            }
+            try await group.waitForAll()
+        }
+        let all = try Self.lines(file) + Self.lines(EventFile.rotatedURL(for: file))
+        #expect(all.allSatisfy { OrbEvent.parse(line: $0) != nil }, "no torn lines")
+        #expect(Set(all.compactMap { OrbEvent.parse(line: $0)?.sessionID }).count == all.count, "no duplicates")
+        #expect(try Data(contentsOf: file).count < 1000 + 200)
+        #expect(all.count < 30, "it rotated, dropping the oldest file")
+    }
 }

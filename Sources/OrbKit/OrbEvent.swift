@@ -2,8 +2,9 @@ import Foundation
 
 /// One Claude Code hook event, as orb-hook recorded it in the event file.
 ///
-/// Only the fields the app uses so far are pulled out. What each event does to
-/// the orb's surface waits on "How do sessions shape the terrain?".
+/// orb-hook keeps only an allowlist of fields (see plugin/bin/orb-hook), so
+/// this is all there is. What each event does to the orb's surface waits on
+/// "How do sessions shape the terrain?".
 public struct OrbEvent: Equatable, Sendable {
     /// When orb-hook ran, in nanoseconds since 1970. Hook payloads carry no
     /// time of their own.
@@ -18,12 +19,14 @@ public struct OrbEvent: Equatable, Sendable {
     /// events, `source` for SessionStart, `reason` for SessionEnd, and so on.
     public var detail: String?
     public var cwd: String?
-    /// Set when the event came from inside a subagent.
-    public var agentID: String?
+    /// How long a tool call took (PostToolUse and PostToolUseFailure).
+    public var durationMS: Int?
+    /// The question text of an AskUserQuestion call, for the peek.
+    public var questions: [String]
 
     public init(
         time: UInt64, parentPID: Int32, sessionID: String, name: String,
-        detail: String? = nil, cwd: String? = nil, agentID: String? = nil
+        detail: String? = nil, cwd: String? = nil, durationMS: Int? = nil, questions: [String] = []
     ) {
         self.time = time
         self.parentPID = parentPID
@@ -31,7 +34,8 @@ public struct OrbEvent: Equatable, Sendable {
         self.name = name
         self.detail = detail
         self.cwd = cwd
-        self.agentID = agentID
+        self.durationMS = durationMS
+        self.questions = questions
     }
 
     /// Parses one line of the event file. Returns nil for anything malformed,
@@ -50,7 +54,8 @@ public struct OrbEvent: Equatable, Sendable {
             time: time, parentPID: parentPID, sessionID: sessionID, name: name,
             detail: detailKeys(for: name).lazy.compactMap { event[$0] as? String }.first,
             cwd: event["cwd"] as? String,
-            agentID: event["agent_id"] as? String)
+            durationMS: (event["duration_ms"] as? NSNumber)?.intValue,
+            questions: (event["questions"] as? [Any])?.compactMap { $0 as? String } ?? [])
     }
 
     private static func detailKeys(for name: String) -> [String] {
@@ -58,17 +63,20 @@ public struct OrbEvent: Equatable, Sendable {
         case "SessionStart": return ["source"]
         case "SessionEnd": return ["reason"]
         case "Notification": return ["notification_type"]
-        case "SubagentStart", "SubagentStop": return ["agent_type"]
         case "StopFailure": return ["error"]
         default: return ["tool_name"]
         }
     }
 
-    /// One log line, keyed by session: `[1a2b3c4d] PreToolUse Read (subagent)`.
+    /// One log line, keyed by session: `[1a2b3c4d] PostToolUse Read 12ms`.
     public var logDescription: String {
         var parts = ["[\(sessionID.prefix(8))]", name]
         if let detail { parts.append(detail) }
-        if agentID != nil { parts.append("(subagent)") }
+        if let durationMS { parts.append("\(durationMS)ms") }
+        if let question = questions.first {
+            let short = question.count > 60 ? question.prefix(59) + "…" : Substring(question)
+            parts.append("\"\(short)\"")
+        }
         return parts.joined(separator: " ")
     }
 }
