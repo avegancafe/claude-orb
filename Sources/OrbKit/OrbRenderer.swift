@@ -20,12 +20,21 @@ struct OrbUniforms {
     var outline: SIMD4<Float>
     var lines: SIMD4<Float>
     var rim: SIMD4<Float>
+    // The stylized models' own block (Jelly, Sea urchin): see the shader.
+    var style: SIMD4<Float>
+    var styleA: SIMD4<Float>
+    var styleB: SIMD4<Float>
+    var styleC: SIMD4<Float>
+    var styleD: SIMD4<Float>
+    var styleE: SIMD4<Float>
 }
 
 /// The shading models the fragment shader knows; must match `shade` there.
 enum ShadingModel: Float {
     case smooth = 0
     case cel = 1
+    case jelly = 2
+    case urchin = 3
 }
 
 public enum OrbRendererError: Error {
@@ -226,11 +235,13 @@ public final class OrbRenderer {
         if hoverData.isEmpty { hoverData = [.zero] }
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime,
-            theme: theme)
+            theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass))
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {
-            $0.shaderData(height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID))
+            $0.shaderData(
+                height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID),
+                sway: $0.currentSway(at: wallTime ?? time, motion: theme.motion))
         }
         if markData.isEmpty { markData = [.zero] }
         // A fresh buffer each frame: frames in flight still read theirs.
@@ -308,7 +319,7 @@ public final class OrbRenderer {
         // culled. Drawn after the solids, so the depth test keeps only the rim
         // sticking out past them: round the silhouette (the outer outline), and
         // where a tower's edge stands in front of the body (interior lines).
-        guard case .cel(let cel) = theme.shading else {
+        guard theme.hasInk else {
             encoder.endEncoding()
             return
         }
@@ -317,7 +328,7 @@ public final class OrbRenderer {
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
-        if let linePipeline, cel.interiorLineWidth > 0 {
+        if let linePipeline, case .cel(let cel) = theme.shading, cel.interiorLineWidth > 0 {
             encoder.setRenderPipelineState(linePipeline)
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: indexCount, indexType: .uint32,
@@ -331,6 +342,12 @@ public final class OrbRenderer {
                 indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
         }
         encoder.endEncoding()
+    }
+
+    /// The size of the pass's target, in pixels.
+    static func viewport(of pass: MTLRenderPassDescriptor) -> SIMD2<Float> {
+        guard let t = pass.colorAttachments[0].texture else { return [1, 1] }
+        return [Float(t.width), Float(t.height)]
     }
 
     private static func group(_ pipeline: MTLComputePipelineState) -> MTLSize {
@@ -379,7 +396,8 @@ public final class OrbRenderer {
 
     static func uniforms(
         time: Double, aspect: Float, markCount: Int = 0, hoverCount: Int = 0,
-        spinTime: Double? = nil, theme: OrbTheme = .default
+        spinTime: Double? = nil, theme: OrbTheme = .default, styleTime: Double? = nil,
+        viewport: SIMD2<Float> = [1, 1]
     ) -> OrbUniforms {
         let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: theme.motion.rotationSpeed)
 
@@ -413,7 +431,11 @@ public final class OrbRenderer {
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),
             shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero,
             // Depth runs 0...1 across 2 × maxRadius object units.
-            outline: [0, 0, 0, 2 * r], lines: .zero, rim: .zero
+            outline: [0, 0, 0, 2 * r], lines: .zero, rim: .zero,
+            // The stylized models' shimmer (Jelly's breath, Sea urchin's
+            // caustics) runs on the wall clock, kept small for float precision.
+            style: [Float((styleTime ?? time).truncatingRemainder(dividingBy: 3600)), viewport.y, viewport.x, 0],
+            styleA: .zero, styleB: .zero, styleC: .zero, styleD: .zero, styleE: .zero
         ).with(shading: theme.shading)
     }
 
@@ -441,6 +463,22 @@ extension OrbUniforms {
             u.celTones = OrbRenderer.padded(cel.bandTones, with: 1)
             u.outline = [cel.outlineWidth, cel.pinOutlineWidth, cel.interiorLineWidth, u.outline.w]
             u.lines = [cel.interiorLineThreshold, cel.interiorLineFade, cel.edgeSoftness, 0]
+        case .jelly(let j):
+            u.shading = [ShadingModel.jelly.rawValue, 0, 0, 0]
+            u.cel.w = j.outlineTone  // the ink
+            u.outline = [j.outlineWidth, j.pinOutlineWidth, 0, u.outline.w]
+            u.styleA = SIMD4(j.bandThresholds, j.bandSoftness)
+            u.styleB = j.bandTones
+            u.styleC = [j.wrap, j.glowStrength, j.glowPower, j.coreDarkening]
+            u.styleD = [j.glowLift, j.stickerSize, j.stickerElongation, j.stickerLift]
+            u.styleE = [j.outlineBreath, j.breathRate, j.boilRate, j.boilShare]
+        case .urchin(let r):
+            u.shading = [ShadingModel.urchin.rawValue, 0, 0, 0]
+            u.styleA = [r.paperLift, r.dotCell, r.screenAngle, r.grain]
+            u.styleB = [r.causticStrength, r.causticScale, r.causticSpeed, r.causticSharpness]
+            u.styleC = [r.wrap, r.fog, r.depthDarkening, r.specularStrength]
+            u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
+            u.styleE = [r.minDotPixels, 0, 0, 0]
         }
         return u
     }
@@ -454,14 +492,25 @@ extension Mark {
     /// - anchor (xyz) and tower height (w);
     /// - tower tip direction (xyz): leaning with the bounce, in a direction
     ///   fixed per session; and valley mound height (w).
-    func shaderData(height: Float, speed: Float) -> [SIMD4<Float>] {
+    func shaderData(height: Float, speed: Float, sway: Float = 0) -> [SIMD4<Float>] {
         let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
         let a = simd_normalize(simd_cross(anchor, helper))
         let b = simd_cross(anchor, a)
         let side = a * cos(phase) + b * sin(phase)
-        let lean = max(-0.08, min(0.08, OrbLook.towerTipLean * speed))
+        let lean = max(-0.08, min(0.08, OrbLook.towerTipLean * speed + sway))
         let tip = simd_normalize(anchor + side * lean)
         return [SIMD4<Float>(anchor, height), SIMD4<Float>(tip, valley)]
+    }
+}
+
+extension Mark {
+    /// How far the theme's current leans this tower's tip at `time`, in
+    /// radians: a slow sway, out of step with every other tower's.
+    func currentSway(at time: Double, motion: OrbTheme.Motion) -> Float {
+        guard motion.currentSway > 0 else { return 0 }
+        let cycles = (time * Double(motion.currentRate) + Double(phase) / (2 * .pi))
+            .truncatingRemainder(dividingBy: 1)
+        return motion.currentSway * Float(sin(cycles * 2 * .pi))
     }
 }
 

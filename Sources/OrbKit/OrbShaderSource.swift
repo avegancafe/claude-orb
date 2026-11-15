@@ -26,6 +26,22 @@ struct Uniforms {
     float4 outline;       // x outer ink width, y pin ink width, z interior line width, w object units per NDC depth
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
+    // The stylized models' own block. style: x time (wall-clock seconds,
+    // wrapped), y view height and z view width (pixels). Then per model:
+    // Jelly (2): A xyz band thresholds, w band edge softness; B band tones;
+    //   C x wrap, y glow strength, z glow power, w core darkening;
+    //   D x glow lift, y sticker size, z sticker elongation, w sticker lift;
+    //   E x outline breath, y breath rate, z boil rate, w boil share.
+    // Sea urchin (3): A x paper lift, y dot cell (of the view height), z screen
+    //   angle, w grain; B x caustic strength, y scale, z speed, w sharpness;
+    //   C x wrap, y fog, z depth darkening, w specular; D xy misregistration,
+    //   z ink gamma, w key line; E x smallest dot cell (pixels).
+    float4 style;
+    float4 styleA;
+    float4 styleB;
+    float4 styleC;
+    float4 styleD;
+    float4 styleE;
 };
 
 // Buffer 2 ("waves") holds the wave height at each render-mesh point, from
@@ -151,6 +167,42 @@ kernel void orb_normals(uint vid [[thread_position_in_grid]],
     surface[vid].normal = float4(n, 0.0);
 }
 
+// MARK: Stylized models (Jelly, Sea urchin)
+//
+// They keep their own noise, so they don't lean on the surface's.
+
+static float styleHash(float3 p) {
+    uint3 v = as_type<uint3>(int3(floor(p))) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    return float(v.x + v.y + v.z) * (1.0 / 4294967295.0);
+}
+
+// Value noise in 0...1, smooth in p.
+static float styleNoise(float3 p) {
+    float3 i = floor(p);
+    float3 f = p - i;
+    float3 u = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(styleHash(i), styleHash(i + float3(1, 0, 0)), u.x),
+                  mix(styleHash(i + float3(0, 1, 0)), styleHash(i + float3(1, 1, 0)), u.x), u.y);
+    float b = mix(mix(styleHash(i + float3(0, 0, 1)), styleHash(i + float3(1, 0, 1)), u.x),
+                  mix(styleHash(i + float3(0, 1, 1)), styleHash(i + float3(1, 1, 1)), u.x), u.y);
+    return mix(a, b, u.z);
+}
+
+// How much Jelly's outline swells at object-space point p: a slow breath
+// running round the silhouette, plus a boil held for a step at a time like
+// a hand-drawn line. 1 ± breath at most; 1 for every other model.
+static float outlineBreath(float3 p, constant Uniforms &U) {
+    if (int(U.shading.x) != 2) { return 1.0; }
+    float t = U.style.x;
+    float step = floor(t * U.styleE.z);
+    float swell = sin(6.2831853 * U.styleE.y * t + 3.0 * styleNoise(p * 2.0 + 11.0));
+    float boil = 2.0 * styleNoise(p * 3.0 + float3(step * 7.13, step * 3.71, 0.0)) - 1.0;
+    float share = saturate(U.styleE.w);
+    return 1.0 + U.styleE.x * mix(swell, boil, share);
+}
+
 // The orb's vertex, pushed `extrude` further out along its normal (an ink
 // hull; 0 for the orb itself).
 static VertexOut orbVertex(uint vid, const device SurfaceVertex *surface, constant Uniforms &U, float extrude) {
@@ -174,7 +226,7 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
 vertex VertexOut orb_outline_vertex(uint vid [[vertex_id]],
                                     const device SurfaceVertex *surface [[buffer(6)]],
                                     constant Uniforms &U [[buffer(1)]]) {
-    return orbVertex(vid, surface, U, U.outline.x);
+    return orbVertex(vid, surface, U, U.outline.x * outlineBreath(surface[vid].position.xyz, U));
 }
 
 // Interior lines: a thinner hull. Its rim lands on the orb where a tower's
@@ -214,6 +266,103 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
     return saturate(colour);
 }
 
+// Stylized models' shading (Jelly, Sea urchin).
+
+// Jelly: a candy gummy. Light wraps far round (it passes through jelly), the
+// thick core facing the viewer absorbs and darkens, and thin grazing edges
+// glow. That light is posterized into a few soft bands of the one colour,
+// the brightest lifted towards white, and a flat, near-white sticker
+// highlight sits where the surface faces the light.
+static float3 shadeJelly(float3 n, float3 base, constant Uniforms &U) {
+    float3 l = normalize(U.lightDir.xyz);
+    float facing = saturate(n.z);
+    float thin = 1.0 - facing;
+    float ambient = U.material.z;
+    float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
+    float hemi = mix(0.6, 1.0, n.y * 0.5 + 0.5);
+    float light = (ambient * hemi + (1.0 - ambient) * wrap) * (1.0 - U.styleC.w * facing * facing)
+                + U.styleC.y * pow(thin, U.styleC.z);
+    float soft = U.styleA.w;
+
+    float tone = U.styleB[0];
+    float lift = 0.0;
+    for (int i = 1; i < 4; i++) {
+        float k = step01(U.styleA[i - 1], light, soft);
+        tone = mix(tone, U.styleB[i], k);
+        if (i == 3) { lift = U.styleD.x * k; }
+    }
+    float3 colour = mix(base * tone, float3(1.0), lift);
+
+    // The sticker: a bean in the plane across the highlight direction, long
+    // along the light's tilt.
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
+    float3 t1 = normalize(cross(float3(0.0, 0.0, 1.0), h) + float3(1e-4, 0.0, 0.0));
+    float3 t2 = cross(h, t1);
+    float a = dot(n, t1) / U.styleD.y;
+    float b = dot(n, t2) * U.styleD.z / U.styleD.y;
+    float bean = 1.0 - (a * a + b * b);
+    float dot2 = 1.0 - length(float2(a + 0.95, b * 0.6 - 0.25)) / 0.22;  // the little dot beside it
+    float sticker = max(step01(0.0, bean, 1.2), step01(0.0, dot2, 1.2)) * step(0.0, dot(n, h));
+    colour = mix(colour, mix(base, float3(1.0), U.styleD.w), sticker);
+    return saturate(colour);
+}
+
+// Bright, thin lines where two drifting noise fields cross zero: the network
+// of light a wavy surface above focuses onto things below.
+static float caustics(float2 uv, constant Uniforms &U) {
+    float t = U.style.x * U.styleB.z;
+    float2 q = uv * U.styleB.y;
+    float a = styleNoise(float3(q + float2(0.31 * t, 0.17 * t), 0.4 * t));
+    float b = styleNoise(float3(q * 1.6 + float2(-0.23 * t, 0.29 * t) + 5.3, 0.3 * t + 2.0));
+    float ridge = 1.0 - abs(a + b - 1.0) * 2.0;
+    return pow(saturate(ridge), U.styleB.w);
+}
+
+// Sea urchin: a one-ink risograph print. The underwater light (soft wrap, a
+// dim underside, caustics from above, haze lifting the far edges and a faint
+// highlight) sets how much ink each spot gets, and the ink goes down as
+// halftone dots on a screen fixed to the view, roughened by grain, on
+// paper that is the ink lifted towards white. A solid key line rings the
+// silhouette, and the ink sits a touch off register, leaving bare paper
+// down one side of it.
+static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms &U) {
+    float3 l = normalize(U.lightDir.xyz);
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
+    float facing = saturate(n.z);
+    float ambient = U.material.z;
+    float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
+    float light = ambient + (1.0 - ambient) * wrap;
+    light *= 1.0 - U.styleC.z * saturate(-n.y);
+    float2 uv = pixel / max(U.style.y, 1.0);  // view units: 1 across the height
+    light += U.styleB.x * caustics(uv, U) * saturate(0.4 + 0.6 * n.y);
+    light += U.styleC.w * pow(saturate(dot(n, h)), 12.0);
+    light = mix(light, 1.0, U.styleC.y * (1.0 - facing) * (1.0 - facing));
+
+    // Halftone: ink where the coverage tops a dot-screen threshold, which
+    // grows round dots from each cell's centre, through a checker at half
+    // coverage, to round holes.
+    float coverage = pow(saturate(1.0 - light), U.styleD.z);
+    float cell = max(U.styleA.y, U.styleE.x / max(U.style.y, 1.0));
+    float2 d = (uv - U.styleD.xy) / cell;
+    float ca = cos(U.styleA.z), sa = sin(U.styleA.z);
+    float2 g = float2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
+    float threshold = 0.5 - 0.25 * (cos(6.2831853 * g.x) + cos(6.2831853 * g.y));
+    threshold += U.styleA.w * (styleNoise(float3(g * 4.0, 0.0)) - 0.5);
+    float edge = coverage - threshold;
+    float w = max(fwidth(edge), 1e-4);
+    float ink = smoothstep(-w, w, edge);
+
+    // Off register: a sliver of bare paper on the side the ink slid away from.
+    float2 slide = length(U.styleD.xy) > 0.0 ? normalize(U.styleD.xy) : float2(0.0);
+    float2 side = length(n.xy) > 1e-4 ? normalize(n.xy) : float2(0.0);
+    float bare = smoothstep(0.25, 0.08, facing) * smoothstep(0.3, 0.7, dot(side, float2(-slide.x, slide.y)));
+    float key = smoothstep(U.styleD.w, U.styleD.w * 0.6, facing);
+    ink = max(ink, key) * (1.0 - bare);
+
+    float3 paper = mix(base, float3(1.0), U.styleA.x);
+    return mix(paper, base, ink);
+}
+
 // Smooth, semi-matte shading: soft wrapped diffuse plus a sky/ground ambient
 // fill, a broad, faint highlight, and (if the theme has one) a fresnel rim
 // light round the silhouette. The view looks down -z, so n.z is facing.
@@ -237,6 +386,8 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 static float3 shade(VertexOut in, float3 base, constant Uniforms &U) {
     switch (int(U.shading.x)) {
         case 1: return celShade(normalize(in.normal), base, U);
+        case 2: return shadeJelly(normalize(in.normal), base, U);
+        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, U);
         default: return smoothShade(normalize(in.normal), base, U);
     }
 }

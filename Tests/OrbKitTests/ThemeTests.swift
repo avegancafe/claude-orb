@@ -88,4 +88,73 @@ struct ThemeTests {
         #expect(edgeGain / Double(edges) > 0.08, "rim adds only \(edgeGain / Double(edges)) at the edge")
         #expect(edgeGain / Double(edges) > 2 * middleGain, "rim should light the edge more than the body as a whole (\(middleGain))")
     }
+
+    // MARK: Jelly and Sea urchin
+
+    /// One frame at a fixed pose (animation and spin clocks held), with the
+    /// wall clock, which only the stylized shimmer reads, at `wall`.
+    static func frame(_ theme: OrbTheme, wall: Double) throws -> [UInt8] {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
+        return OffscreenRenderTests.flatten(
+            try OffscreenRenderTests.pixels(renderer: renderer, size: 128, time: 2, wallTime: wall, spinTime: 2))
+    }
+
+    @Test(arguments: [OrbTheme.jelly, .urchin])
+    func theShimmerMovesWithTheShapeHeldStill(theme: OrbTheme) throws {
+        // Jelly's breathing outline and Sea urchin's caustics change pixels
+        // over time even with the surface and spin frozen.
+        let a = try Self.frame(theme, wall: 100), b = try Self.frame(theme, wall: 101.3)
+        let changed = zip(a, b).filter { $0 != $1 }.count
+        #expect(changed > 200, "\(theme.name): only \(changed) bytes changed")
+    }
+
+    @Test(arguments: [OrbTheme.ferrofluid, .navy])
+    func otherThemesIgnoreTheShimmerClock(theme: OrbTheme) throws {
+        // The control for the test above: with no marks, the wall clock alone
+        // moves nothing in a theme without a shimmer.
+        #expect(try Self.frame(theme, wall: 100) == Self.frame(theme, wall: 101.3))
+    }
+
+    @Test(arguments: [0.0, 7.3])
+    func urchinIsPrintedInInkAndPaper(time: Double) throws {
+        // Halftone: the body is mostly the solid ink or the paper (the ink
+        // lifted towards white), with plenty of both.
+        guard case .urchin(let urchin) = OrbTheme.urchin.shading else { Issue.record("not an urchin"); return }
+        let ink = OffscreenRenderTests.pixel(OrbTheme.urchin.color)
+        let paper = OffscreenRenderTests.pixel(OrbTheme.urchin.color + (1 - OrbTheme.urchin.color) * urchin.paperLift)
+        let (pixel, size) = try OffscreenRenderTests.render(size: 512, time: time, theme: .urchin)
+        var inks = 0, papers = 0, body = 0
+        func near(_ p: Pixel, _ q: Pixel) -> Bool {
+            abs(Int(p.r) - Int(q.r)) + abs(Int(p.g) - Int(q.g)) + abs(Int(p.b) - Int(q.b)) <= 12
+        }
+        for y in 0..<size {
+            for x in 0..<size where pixel(x, y).a == 255 {
+                body += 1
+                if near(pixel(x, y), ink) { inks += 1 } else if near(pixel(x, y), paper) { papers += 1 }
+            }
+        }
+        let inkShare = Double(inks) / Double(body), paperShare = Double(papers) / Double(body)
+        #expect(inkShare > 0.15 && paperShare > 0.15, "ink \(inkShare), paper \(paperShare)")
+        #expect(inkShare + paperShare > 0.6, "the dots' edges should be crisp: ink \(inkShare), paper \(paperShare)")
+    }
+
+    @Test(arguments: [0.0, 7.3])
+    func jellyHasADarkInkOutline(time: Double) throws {
+        // The silhouette is inked in the deep green, the colour times its ink tone.
+        guard case .jelly(let jelly) = OrbTheme.jelly.shading else { Issue.record("not a jelly"); return }
+        let ink = OffscreenRenderTests.pixel(OrbTheme.jelly.color * jelly.outlineTone)
+        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, theme: .jelly)
+        var inked = 0, edges = 0
+        for y in 1..<(size - 1) {
+            for x in 1..<(size - 1) where pixel(x, y).a == 255 {
+                guard [(-1, 0), (1, 0), (0, -1), (0, 1)].contains(where: { pixel(x + $0.0, y + $0.1).a == 0 })
+                else { continue }
+                edges += 1
+                let p = pixel(x, y)
+                if abs(Int(p.r) - Int(ink.r)) + abs(Int(p.g) - Int(ink.g)) + abs(Int(p.b) - Int(ink.b)) <= 12 { inked += 1 }
+            }
+        }
+        #expect(Double(inked) / Double(edges) > 0.8, "\(inked) of \(edges) silhouette pixels inked")
+    }
 }

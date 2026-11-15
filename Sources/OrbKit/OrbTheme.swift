@@ -12,6 +12,59 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         case smooth(Smooth)
         /// Hard bands of the body colour, a hard-edged highlight and an ink outline.
         case cel(Cel)
+        /// A candy gummy: posterized translucency, a sticker highlight and a
+        /// breathing, boiling ink outline.
+        case jelly(Jelly)
+        /// A risograph print: one ink in halftone dots on paper of the same
+        /// colour, lit by drifting underwater caustics.
+        case urchin(Urchin)
+    }
+
+    public struct Jelly: Equatable, Sendable {
+        /// Light levels where bands 1, 2, 3 begin, rising.
+        public var bandThresholds: SIMD3<Float>
+        /// Bands 0...3 as multipliers on the colour, darkest first.
+        public var bandTones: SIMD4<Float>
+        /// How far the brightest band is lifted towards white.
+        public var glowLift: Float
+        /// Half-width of band edges, in pixels' worth of change.
+        public var bandSoftness: Float
+        public var wrap: Float
+        public var glowStrength: Float
+        public var glowPower: Float
+        public var coreDarkening: Float
+        public var stickerSize: Float
+        public var stickerElongation: Float
+        public var stickerLift: Float
+        public var outlineWidth: Float
+        public var pinOutlineWidth: Float
+        public var outlineTone: Float
+        /// The outline's thickness swings by up to this fraction either way.
+        public var outlineBreath: Float
+        public var breathRate: Float
+        public var boilRate: Float
+        public var boilShare: Float
+    }
+
+    public struct Urchin: Equatable, Sendable {
+        public var paperLift: Float
+        /// Halftone cell, as a fraction of the view's height.
+        public var dotCell: Float
+        /// The smallest dot cell, in pixels.
+        public var minDotPixels: Float
+        public var screenAngle: Float
+        public var grain: Float
+        public var causticStrength: Float
+        public var causticScale: Float
+        public var causticSpeed: Float
+        public var causticSharpness: Float
+        public var wrap: Float
+        public var fog: Float
+        public var depthDarkening: Float
+        public var specularStrength: Float
+        public var inkGamma: Float
+        public var keyLine: Float
+        public var misregistration: SIMD2<Float>
     }
 
     public struct Smooth: Equatable, Sendable {
@@ -74,6 +127,11 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         /// Wave stiffness k, per second squared: how hard the surface is
         /// pulled back to round, so long swells settle too.
         public var waveStiffness: Float
+        /// A slow current: how far each tower's tip sways to and fro, in
+        /// radians; 0 for none. Each tower sways out of step with the others.
+        public var currentSway: Float = 0
+        /// The current's sways per second.
+        public var currentRate: Float = 0
     }
 
     /// Stable name, kept in the settings.
@@ -92,11 +150,17 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     /// How often the view ticks.
     public var framesPerSecond: Int
 
-    /// The ink outline's thickness, 0 for a theme without one.
+    /// The ink outline's thickness at its widest, 0 for a theme without one.
     public var outlineWidth: Float {
-        if case .cel(let cel) = shading { return cel.outlineWidth }
-        return 0
+        switch shading {
+        case .cel(let cel): return cel.outlineWidth
+        case .jelly(let jelly): return jelly.outlineWidth * (1 + jelly.outlineBreath)
+        default: return 0
+        }
     }
+
+    /// Whether the theme draws ink hulls (an outline round the orb and its pins).
+    public var hasInk: Bool { outlineWidth > 0 }
 
     // MARK: Themes
 
@@ -128,8 +192,37 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             edgeSoftness: OrbLook.celEdgeSoftness)),
         motion: .standard, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
+    /// A sour green-apple gummy: posterized translucency, a sticker
+    /// highlight and a breathing outline, over soft, jiggly physics.
+    public static let jelly = OrbTheme(
+        id: "jelly", name: "Jelly", color: OrbLook.jellyColor, ambient: OrbLook.jellyAmbient,
+        shading: .jelly(Jelly(
+            bandThresholds: SIMD3(OrbLook.jellyBandThresholds), bandTones: SIMD4(OrbLook.jellyBandTones),
+            glowLift: OrbLook.jellyGlowLift, bandSoftness: OrbLook.jellyBandSoftness, wrap: OrbLook.jellyWrap,
+            glowStrength: OrbLook.jellyGlowStrength, glowPower: OrbLook.jellyGlowPower,
+            coreDarkening: OrbLook.jellyCoreDarkening, stickerSize: OrbLook.jellyStickerSize,
+            stickerElongation: OrbLook.jellyStickerElongation, stickerLift: OrbLook.jellyStickerLift,
+            outlineWidth: OrbLook.jellyOutlineWidth, pinOutlineWidth: OrbLook.jellyPinOutlineWidth,
+            outlineTone: OrbLook.jellyOutlineTone, outlineBreath: OrbLook.jellyOutlineBreath,
+            breathRate: OrbLook.jellyBreathRate, boilRate: OrbLook.jellyBoilRate, boilShare: OrbLook.jellyBoilShare)),
+        motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+
+    /// A deep-violet sea urchin, printed: risograph halftone over drifting
+    /// underwater caustics.
+    public static let urchin = OrbTheme(
+        id: "urchin", name: "Sea Urchin", color: OrbLook.urchinColor, ambient: OrbLook.urchinAmbient,
+        shading: .urchin(Urchin(
+            paperLift: OrbLook.urchinPaperLift, dotCell: OrbLook.urchinDotCell, minDotPixels: OrbLook.urchinMinDotPixels,
+            screenAngle: OrbLook.urchinScreenAngle, grain: OrbLook.urchinGrain,
+            causticStrength: OrbLook.urchinCausticStrength, causticScale: OrbLook.urchinCausticScale,
+            causticSpeed: OrbLook.urchinCausticSpeed, causticSharpness: OrbLook.urchinCausticSharpness,
+            wrap: OrbLook.urchinWrap, fog: OrbLook.urchinFog, depthDarkening: OrbLook.urchinDepthDarkening,
+            specularStrength: OrbLook.urchinSpecularStrength, inkGamma: OrbLook.urchinInkGamma,
+            keyLine: OrbLook.urchinKeyLine, misregistration: OrbLook.urchinMisregistration)),
+        motion: .urchin, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+
     /// Every theme, in menu order.
-    public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy]
+    public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy, .jelly, .urchin]
 
     public static let `default` = OrbTheme.ferrofluid
 
@@ -145,6 +238,22 @@ extension OrbTheme.Motion {
     public static let standard = OrbTheme.Motion(
         rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: 6, magnetDamping: 0.14,
         waveSpeed: 0.45, waveDamping: 0.9, waveStiffness: 2)
+
+    /// Soft-body jiggle: towers wobble like gummy stalks, slow to settle, and
+    /// the whole body sloshes after them.
+    public static let jelly = OrbTheme.Motion(
+        rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: OrbLook.jellyMagnetFrequency,
+        magnetDamping: OrbLook.jellyMagnetDamping, waveSpeed: OrbLook.jellyWaveSpeed,
+        waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness)
+
+    /// Underwater: heavy fluid drag, so towers (spines) move slowly and barely
+    /// overshoot, sway in a slow current out of step, and ripples are slow
+    /// and muffled.
+    public static let urchin = OrbTheme.Motion(
+        rotationSpeed: OrbLook.urchinRotationSpeed, magnetFrequency: OrbLook.urchinMagnetFrequency,
+        magnetDamping: OrbLook.urchinMagnetDamping, waveSpeed: OrbLook.urchinWaveSpeed,
+        waveDamping: OrbLook.urchinWaveDamping, waveStiffness: OrbLook.urchinWaveStiffness,
+        currentSway: OrbLook.urchinCurrentSway, currentRate: OrbLook.urchinCurrentRate)
 }
 
 extension OrbTheme: CustomStringConvertible {
