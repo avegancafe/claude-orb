@@ -49,6 +49,12 @@ scripts/bundle.sh; and open .build/ClaudeOrb.app   # or as a detached menu bar a
   - **Saving** is atomic and private (0600), 2 s after a change and on quit.
   - **A file the app can't use:** an unreadable one is moved to `history.corrupt-<UTC timestamp>.json` and the app starts fresh. A file with a newer `version` is left alone and not saved over.
   - **Import** merges by session id: the union of both, and for a duplicate id the later `lastEventAt` wins.
+- **The peek** (`Sources/ClaudeOrb/PeekController.swift`) is an `NSPopover` for one waiting session; its content and close rule live in `OrbKit/PeekContent.swift`.
+  - **Entry point:** `PeekController.show(session:at:in:)` is what a pin hit calls.
+  - **Rotation pause:** while it's open, `OrbView.pausesRotation` is true, for the renderer to hold the spin.
+  - **Names** come from `claude agents --json` (`AgentNames`: off the main thread, a 5 s timeout, cached 30 s). The fallback is the project folder's name.
+  - **Jump to session** uses `ProcessTree.hostApp`. It walks parent pids with sysctl to the nearest regular app (Claude desktop: `claude ← disclaimer ← Claude`). Failing that, it finds a "companion": an ancestor bundle whose id extends a running app's id at a dot. rex runs its shells under `Rex Server.app` (`com.superlogical.rex.server`), whose parent is launchd.
+  - **Try it:** `CLAUDE_ORB_DEBUG=1` adds a menu item that peeks at the latest waiting session.
 - **Trying the hooks without installing them:** run a session with the plugin loaded for that session only, pointed at a scratch event file:
 
   ```fish

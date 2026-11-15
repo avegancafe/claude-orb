@@ -23,6 +23,10 @@ final class EventLogger {
     /// Sessions built from the history and the events: anchors, live states,
     /// questions, work.
     private(set) var store = SessionStore()
+    /// Called on the main queue whenever the sessions change (new events, a
+    /// session going still, an import). The peek uses it to close once its
+    /// session stops waiting.
+    var onSessionsChanged: ((SessionStore) -> Void)?
     private var replayedCount = 0
     private var caughtUp = false
     /// Ends working sessions that went silent (Esc fires no Stop).
@@ -123,7 +127,9 @@ final class EventLogger {
 
     /// Notes a change to the sessions and saves a couple of seconds later.
     private func changed(_ didChange: Bool) {
-        guard didChange, canSaveHistory else { return }
+        guard didChange else { return }
+        onSessionsChanged?(store)
+        guard canSaveHistory else { return }
         historyDirty = true
         pendingSave?.cancel()
         let save = DispatchWorkItem { [weak self] in self?.saveHistoryNow() }

@@ -41,6 +41,10 @@ public struct OrbSession: Equatable, Sendable {
     public var lastQuestion: String?
     /// When the current wait started; nil unless waiting.
     public var waitingSince: Date?
+    /// What the current wait is for; nil unless waiting. Unlike `lastQuestion`,
+    /// which outlives the wait it came from, this is only ever the live one, so
+    /// a permission prompt never shows an old question in the peek.
+    public var waitingReason: WaitingReason?
     /// The `claude` process that sent the latest event.
     public var parentPID: Int32
 
@@ -61,6 +65,14 @@ public struct OrbSession: Equatable, Sendable {
         self.waitingSince = nil
         self.parentPID = parentPID
     }
+}
+
+/// Why a waiting session is waiting.
+public enum WaitingReason: Equatable, Sendable {
+    /// It asked with AskUserQuestion; the text, when it came through.
+    case question(String?)
+    /// It wants permission to use a tool (named when known).
+    case permission(tool: String?)
 }
 
 /// A session's live state changed.

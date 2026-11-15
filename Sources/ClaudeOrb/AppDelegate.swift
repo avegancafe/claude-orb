@@ -8,6 +8,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Held strongly: a released status item disappears from the menu bar.
     private var statusItem: NSStatusItem!
     private let eventLogger = EventLogger()
+    /// The peek. Pins will open it once the renderer draws them; for now the
+    /// debug menu can.
+    let peek = PeekController()
+    /// Shows the debug menu items. Set `CLAUDE_ORB_DEBUG=1` to get them.
+    private let debugMenu = ProcessInfo.processInfo.environment["CLAUDE_ORB_DEBUG"] == "1"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         eventLogger.start()
@@ -31,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         orbView.onMoved = { [weak self] in self?.savePlacement() }
         panel.contentView = orbView
         panel.orderFrontRegardless()
+
+        peek.onOpenChanged = { [weak self] isOpen in self?.orbView.pausesRotation = isOpen }
+        eventLogger.onSessionsChanged = { [weak self] store in self?.peek.sessionsChanged(store) }
 
         setUpStatusItem()
 
@@ -96,6 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Import History…", #selector(importHistory)))
         menu.addItem(.separator())
 
+        if debugMenu {
+            // Beeps when no session is waiting.
+            menu.addItem(item("Debug: Peek at Latest Waiting Session", #selector(debugPeek)))
+            menu.addItem(.separator())
+        }
+
         menu.addItem(item("Quit Claude Orb", #selector(quit), key: "q"))
     }
 
@@ -135,6 +149,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    /// Opens the peek for the session that started waiting most recently,
+    /// pointing at the orb's centre, so the peek can be tried before pins exist.
+    @objc private func debugPeek() {
+        guard let session = PeekLifecycle.latestWaiting(in: eventLogger.store) else {
+            NSSound.beep()
+            return
+        }
+        let centre = NSRect(x: orbView.bounds.midX - 1, y: orbView.bounds.midY - 1, width: 2, height: 2)
+        peek.show(session: session, at: centre, in: orbView)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

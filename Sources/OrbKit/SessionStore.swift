@@ -113,21 +113,27 @@ public struct SessionStore: Equatable, Sendable {
             guard session.liveState != .waiting else { return }
             session.liveState = .waiting
             session.waitingSince = time
+            session.waitingReason = event.name == "PreToolUse"
+                ? .question(event.questions.first)
+                : .permission(tool: event.name == "PermissionRequest" ? event.detail : nil)
             session.questionCount += 1
             session.questionTimes.append(time)
             if let question = event.questions.first { session.lastQuestion = question }
 
         case .work:
             session.waitingSince = nil
+            session.waitingReason = nil
             // After SessionEnd only a resume brings a session back.
             if session.endedAt == nil { session.liveState = .working }
 
         case .stop:
             session.waitingSince = nil
+            session.waitingReason = nil
             session.liveState = .done
 
         case .end:
             session.waitingSince = nil
+            session.waitingReason = nil
             session.liveState = .done
             session.endedAt = time
 

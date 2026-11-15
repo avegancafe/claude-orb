@@ -8,6 +8,12 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// Called when a drag ends, so the new position can be saved.
     var onMoved: (() -> Void)?
 
+    /// True while the peek is open. The orb's rotation should hold while it's
+    /// set (so the pin stays under the peek's arrow) and the warble carries on.
+    /// Set by the app; the renderer side (marks, pins) reads it to pause its
+    /// spin clock. Nothing reads it yet.
+    var pausesRotation = false
+
     private let renderer: OrbRenderer
     private let commandQueue: MTLCommandQueue
     private let startTime = CACurrentMediaTime()
