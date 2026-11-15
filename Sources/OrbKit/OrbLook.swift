@@ -71,7 +71,7 @@ public enum OrbLook {
     /// The glow's falloff from the edge: higher keeps it nearer the edge.
     public static let jellyGlowPower: Float = 1.8
     /// How much the thick core facing the viewer darkens (absorbs light).
-    public static let jellyCoreDarkening: Float = 0.5
+    public static let jellyCoreDarkening: Float = 0.32
     /// Share of the light from the ambient fill.
     public static let jellyAmbient: Float = 0.4
     /// The sticker highlight: a flat, near-white bean where the surface faces
@@ -147,6 +147,12 @@ public enum OrbLook {
     public static let urchinSpecularStrength: Float = 0.12
     /// Share of the light from the ambient fill.
     public static let urchinAmbient: Float = 0.15
+    /// The underwater light's overall level before the caustics: below 1,
+    /// so even the lit side takes some ink and the caustics can carve bright
+    /// paper veins through it.
+    public static let urchinLightLevel: Float = 0.62
+    /// Towers are spines: this much narrower than other themes' towers.
+    public static let urchinSpineWidthScale: Float = 0.6
     /// Ink gamma: below 1 lays down more ink in the mid-tones, as a riso
     /// drum does, so the form reads in solid shadow.
     public static let urchinInkGamma: Float = 0.6
@@ -156,11 +162,32 @@ public enum OrbLook {
     /// Misregistration: the ink sits this far off the shape (fraction of the
     /// view), leaving a sliver of bare paper down one side of the silhouette.
     public static let urchinMisregistration = SIMD2<Float>(0.006, -0.004)
+    /// Bubbles from working towers' feet: one about this often (seconds)...
+    public static let urchinBubbleInterval: Double = 0.8
+    /// ...this irregularly (share of the interval)...
+    public static let urchinBubbleIrregularity: Double = 0.7
+    /// ...tracked this long (seconds); most pop at the silhouette first.
+    public static let urchinBubbleLifetime: Double = 5
+    /// Terminal rise speed (view heights per second) and drag time (seconds).
+    public static let urchinBubbleSpeed: Float = 0.11
+    public static let urchinBubbleDragTime: Float = 0.5
+    /// Wobble: side to side (view heights) and how often (Hz).
+    public static let urchinBubbleWobble: Float = 0.008
+    public static let urchinBubbleWobbleRate: Float = 1.6
+    /// Radius when released (view heights), and how much it grows as it rises.
+    public static let urchinBubbleRadius: Float = 0.016
+    public static let urchinBubbleGrowth: Float = 0.4
+    /// A foot turned further from the viewer than this (view-space z of its
+    /// anchor) releases no visible bubbles.
+    public static let urchinBubbleMinFacing: Float = 0.1
+    /// The bubble's ink ring, as a share of its radius.
+    public static let urchinBubbleRing: Float = 0.28
+
     /// Physics: a lazy spin, as if drifting.
     public static let urchinRotationSpeed: Float = 0.16
     /// Spines are slow, heavily damped springs (fluid drag): ω, ζ.
     public static let urchinMagnetFrequency: Float = 2.2
-    public static let urchinMagnetDamping: Float = 0.5
+    public static let urchinMagnetDamping: Float = 0.75
     /// Ripples are slow and muffled: low speed, high damping.
     public static let urchinWaveSpeed: Float = 0.22
     public static let urchinWaveDamping: Float = 1.8

@@ -61,7 +61,7 @@ guard let device = MTLCreateSystemDefaultDevice() else {
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
 if demoMarks { renderer.marks = demoSessionMarks(at: time) }
 if demoHover {
-    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
+    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time, rotationSpeed: theme.motion.rotationSpeed)
     renderer.hoverRings = [HoverRing(origin: middle, startTime: time - 0.35)]
 }
 switch scenario {
@@ -138,7 +138,7 @@ func demoSessionMarks(at time: Double) -> [Mark] {
     func session(
         _ id: String, view: SIMD3<Float>, state: LiveState, questions: Int, workMinutes: Double, idleDays: Double
     ) -> OrbSession {
-        let d = OrbRenderer.objectDirection(forView: view, time: time)
+        let d = OrbRenderer.objectDirection(forView: view, time: time, rotationSpeed: theme.motion.rotationSpeed)
         var s = OrbSession(
             id: id, anchor: SIMD3<Double>(Double(d.x), Double(d.y), Double(d.z)),
             at: now.addingTimeInterval(-idleDays * 86_400 - 3600), parentPID: 0, cwd: nil)
@@ -166,7 +166,7 @@ func scenarioMark(
     questions: [Double] = [], work: [Double] = []
 ) -> Mark {
     Mark(
-        anchor: OrbRenderer.objectDirection(forView: view, time: time),
+        anchor: OrbRenderer.objectDirection(forView: view, time: time, rotationSpeed: theme.motion.rotationSpeed),
         pull: OrbMarks.pull(workSeconds: minutes * 60), valley: OrbMarks.valley(workSeconds: minutes * 60),
         liveState: state, ended: ended, phase: Float(id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 97) / 97 * 2 * .pi,
         questionTimes: questions, workTimes: work, sessionID: id)

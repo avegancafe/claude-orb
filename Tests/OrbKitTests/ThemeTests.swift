@@ -18,7 +18,8 @@ struct ThemeTests {
     @Test(arguments: OrbTheme.all)
     func thePinStaysRedInEveryTheme(theme: OrbTheme) throws {
         let time = 2.0
-        let anchor = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
+        let anchor = OrbRenderer.objectDirection(
+            forView: [0, 0, 1], time: time, rotationSpeed: theme.motion.rotationSpeed)
         let waiting = Mark(anchor: anchor, pull: 0.3, valley: 0.05, liveState: .waiting, phase: 0.5)
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [waiting], theme: theme)
         let red = PinRenderTests.redPixels(pixel, size: size, near: (size / 2, size / 2), radius: 8)
@@ -97,7 +98,7 @@ struct ThemeTests {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
         return OffscreenRenderTests.flatten(
-            try OffscreenRenderTests.pixels(renderer: renderer, size: 128, time: 2, wallTime: wall, spinTime: 2))
+            try OffscreenRenderTests.pixels(renderer: renderer, size: 256, time: 2, wallTime: wall, spinTime: 2))
     }
 
     @Test(arguments: [OrbTheme.jelly, .urchin])
