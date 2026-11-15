@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         panel = OrbPanel(contentRect: frame)
         panel.level = settings.level.windowLevel
-        guard let view = OrbView(orbFrame: NSRect(origin: .zero, size: frame.size)) else {
+        guard let view = OrbView(orbFrame: NSRect(origin: .zero, size: frame.size), theme: settings.theme) else {
             let alert = NSAlert()
             alert.messageText = "Claude Orb needs Metal"
             alert.informativeText = "No Metal device was found, so the orb can't be drawn."
@@ -108,6 +108,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
+        let themes = NSMenu()
+        for (index, theme) in OrbTheme.all.enumerated() {
+            let themeItem = item(theme.name, #selector(setTheme(_:)))
+            themeItem.tag = index
+            themeItem.state = settings.theme == theme ? .on : .off
+            themes.addItem(themeItem)
+        }
+        let themeMenu = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
+        themeMenu.submenu = themes
+        menu.addItem(themeMenu)
+        menu.addItem(.separator())
+
         menu.addItem(item("Export History…", #selector(exportHistory)))
         menu.addItem(item("Import History…", #selector(importHistory)))
         menu.addItem(.separator())
@@ -153,6 +165,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let screen else { return }
         panel.setFrame(OrbPlacement.resized(panel.frame, to: size.points, on: screen), display: true)
         savePlacement()
+    }
+
+    @objc private func setTheme(_ sender: NSMenuItem) {
+        guard OrbTheme.all.indices.contains(sender.tag) else { return }
+        let theme = OrbTheme.all[sender.tag]
+        settings.theme = theme
+        orbView.theme = theme
     }
 
     @objc private func quit() {

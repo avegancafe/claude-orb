@@ -209,8 +209,8 @@ struct MarkRenderTests {
         #expect(atAnchor > 10 * away)
     }
 
-    @Test(arguments: [0.0, 1.3, 2.0, 5.5, 9.1])
-    func marksStayInsideTheView(time: Double) throws {
+    @Test(arguments: OrbTheme.all, [0.0, 1.3, 2.0, 5.5, 9.1])
+    func marksStayInsideTheView(theme: OrbTheme, time: Double) throws {
         // Full-size marks of every kind spread round the orb, including the limb.
         let views: [SIMD3<Float>] = [[1, 0, 0.05], [-1, 0.1, 0.05], [0, 1, 0.05], [0.2, -1, 0.05], [0, 0, 1], [0.6, 0.6, 0.5]]
         let states: [LiveState] = [.waiting, .working, .done]
@@ -220,7 +220,7 @@ struct MarkRenderTests {
                 peakHeight: OrbLook.peakMaxHeight, valleyDepth: OrbLook.valleyMaxDepth,
                 liveState: states[i % 3], phase: Float(i))
         }
-        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: marks)
+        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: marks, theme: theme)
         let c = Double(size) / 2
         let limit = c * Double(OrbGeometry.viewFill) + 1.5
         var outside = 0

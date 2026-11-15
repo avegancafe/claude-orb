@@ -37,8 +37,10 @@ public enum OrbPins {
 
     /// The visible pins in a view of `viewSize` points, nearest first. Pins
     /// on the far side, hidden behind the ball, are left out.
-    public static func spots(marks: [Mark], spinTime: Double, viewSize: CGSize) -> [PinSpot] {
-        let model = OrbRenderer.modelMatrix(spinTime: spinTime)
+    public static func spots(
+        marks: [Mark], spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
+    ) -> [PinSpot] {
+        let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed)
         let side = Double(min(viewSize.width, viewSize.height))
         let pointsPerUnit = side / 2 * Double(OrbGeometry.projectionScale)
         let headRadius = max(OrbLook.pinHitRadius, Double(OrbLook.pinHeadRadius) * pointsPerUnit * 1.5)
@@ -57,16 +59,18 @@ public enum OrbPins {
     /// The pin a click at `point` (view points, origin bottom-left) lands on:
     /// the nearest one to the viewer when several overlap.
     public static func hit(
-        _ point: CGPoint, marks: [Mark], spinTime: Double, viewSize: CGSize
+        _ point: CGPoint, marks: [Mark], spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
     ) -> PinSpot? {
-        spots(marks: marks, spinTime: spinTime, viewSize: viewSize).first { spot in
+        spots(marks: marks, spinTime: spinTime, viewSize: viewSize, rotationSpeed: rotationSpeed).first { spot in
             hypot(point.x - spot.centre.x, point.y - spot.centre.y) <= spot.hitRadius
         }
     }
 
     /// The orb's own direction under `point` (view points, origin
     /// bottom-left), on the core sphere's near side; nil off the core.
-    public static func surfaceDirection(at point: CGPoint, spinTime: Double, viewSize: CGSize) -> SIMD3<Float>? {
+    public static func surfaceDirection(
+        at point: CGPoint, spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
+    ) -> SIMD3<Float>? {
         let side = Double(min(viewSize.width, viewSize.height))
         let pointsPerUnit = side / 2 * Double(OrbGeometry.projectionScale)
         let x = Float(Double(point.x - viewSize.width / 2) / pointsPerUnit)
@@ -74,7 +78,7 @@ public enum OrbPins {
         let r2 = x * x + y * y
         guard r2 < 1 else { return nil }
         let world = SIMD4<Float>(x, y, (1 - r2).squareRoot(), 0)
-        let object = OrbRenderer.modelMatrix(spinTime: spinTime).transpose * world
+        let object = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed).transpose * world
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 }

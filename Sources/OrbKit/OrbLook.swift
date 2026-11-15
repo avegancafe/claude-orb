@@ -80,11 +80,39 @@ public enum OrbLook {
     public static let roughness: Float = 0.65
     /// Strength of the soft specular highlight.
     public static let specularStrength: Float = 0.18
-    /// Share of the lighting that comes from the soft ambient fill.
+    /// Share of the lighting that comes from the soft ambient fill (in Cel,
+    /// before the light is cut into bands).
     public static let ambient: Float = 0.35
     /// Direction the key light comes from (towards the light), upper-left and
     /// in front. Kept off the view axis so the highlight never sits dead centre.
     public static let lightDirection = SIMD3<Float>(-0.5, 0.6, 0.65)
+
+    // MARK: Cel theme (toon bands, a hard highlight, an ink outline, on twos)
+
+    // Every tone is the theme's one colour, darkened (a multiplier on it) or
+    // lifted towards white, so the single-colour rule holds.
+
+    /// How many hard bands the light is cut into: shadow, mid, lit. 1...4.
+    public static let celBandCount = 3
+    /// Light levels (0...1, ambient fill included) where each band after the
+    /// first begins. Needs `celBandCount - 1` values, rising.
+    public static let celBandThresholds: [Float] = [0.48, 0.78]
+    /// Each band's brightness, as a multiplier on `color`, darkest first.
+    /// Needs `celBandCount` values.
+    public static let celBandTones: [Float] = [0.6, 0.82, 1.0]
+    /// The hard highlight shows where the half-vector's cosine tops this.
+    /// Higher is a smaller spot.
+    public static let celSpecularCutoff: Float = 0.975
+    /// How far the highlight lifts the orange towards white, 0...1.
+    public static let celSpecularTone: Float = 0.38
+    /// Thickness of the ink outline round the silhouette, as a fraction of
+    /// the core radius (an inverted hull pushed out along the normals).
+    public static let outlineWidth: Float = 0.024
+    /// Thickness of the ink outline round a pin, as a fraction of the core
+    /// radius. Thinner than the orb's: the pin's stem is only 0.012 thick.
+    public static let pinOutlineWidth: Float = 0.007
+    /// The ink's brightness, as a multiplier on `color`: a dark orange.
+    public static let outlineTone: Float = 0.34
 
     // MARK: Motion
 
@@ -247,8 +275,16 @@ public enum OrbLook {
     /// Icosphere subdivision level. 6 gives about 41k vertices, enough for
     /// spike tips to read as points.
     public static let meshSubdivisions = 6
-    /// Frame rate of the always-on animation. Low on purpose: the orb runs all
-    /// day on laptops.
+    /// Cel: poses per second. Every animated value (spin, warble, drops,
+    /// bounces, marks, pins, the hover ripple) holds each pose for 1/12 s:
+    /// "on twos" at 24 fps, for a crisp, hand-animated snap.
+    public static let animationStepRate: Double = 12
+    /// Cel: frame rate the view ticks at, two frames per pose. Frames that
+    /// would repeat a pose skip the GPU, so it costs 12 renders a second. The
+    /// tick also drives click-through and hover, so it stays above the pose rate.
+    public static let celFramesPerSecond = 24
+    /// Frame rate of the always-on, continuous animation (Ferrofluid). Low on
+    /// purpose: the orb runs all day on laptops.
     public static let framesPerSecond = 30
 }
 
@@ -278,7 +314,13 @@ public enum OrbGeometry {
         // spike, so only a working valley's ripple can add height.
         let peak = OrbLook.peakMaxHeight * (1 + OrbLook.peakBounceLimit)
         let terrain = max(tallestSpike, peak) + OrbLook.valleyRippleAmplitude + OrbLook.hoverRingAmplitude
-        return 1 + terrain + OrbLook.warbleAmplitude * warbleLayers * 1.5 + drops
+        // The largest of any theme, so the orb keeps its size (and the
+        // hit-test its disc) when the theme changes. A theme's ink outline is
+        // drawn just outside its surface.
+        let themes = OrbTheme.all.map { theme in
+            theme.motion.warbleAmplitude * warbleLayers * 1.5 + theme.outlineWidth
+        }
+        return 1 + terrain + (themes.max() ?? 0) + drops
     }
 
     /// Normalized-device units per object unit.

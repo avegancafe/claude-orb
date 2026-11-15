@@ -1,0 +1,52 @@
+/// The orb's animation clock. A theme with a `stepRate` (Cel) animates in
+/// held steps: "on twos" at 12 poses a second, each pose held for two frames
+/// at 24 fps, so the motion snaps like hand-drawn animation. A theme without
+/// one (Ferrofluid) moves continuously.
+///
+/// It drives all three of the renderer's clocks together, on the same tick:
+/// - `time`: spikes, drops, warble, flank rings and the hover ripple;
+/// - `wallTime`: the clock marks' kicks, twitch and valley ripple run on;
+/// - `spinTime`: the rotation, which holds still while a peek is open.
+///
+/// When stepped, the three values are exactly the same throughout a step, so
+/// the renderer draws the same pose (and a frame that would repeat it can be
+/// skipped). Switching between stepped and continuous never jumps the spin.
+public struct OrbClock {
+    /// Poses per second, or nil to move continuously. Can change at any time.
+    public var stepRate: Double?
+    /// Index of the current step, `floor(elapsed × rate)`, while stepped.
+    public private(set) var step: Int64?
+    /// Seconds since the animation started, held to the start of the step.
+    public private(set) var time: Double = 0
+    /// Seconds since the reference date, sampled once when the pose began.
+    public private(set) var wallTime: Double = 0
+    /// The spin's clock: advances with `time`, but not while paused.
+    public private(set) var spinTime: Double = 0
+    private var started = false
+
+    public init(stepRate: Double? = nil) {
+        self.stepRate = stepRate
+    }
+
+    /// Moves the clock to `elapsed` seconds since the animation started.
+    /// Returns true when a new pose began: every tick when continuous, only
+    /// at a new step when stepped. `wall` is only read when a pose begins.
+    @discardableResult
+    public mutating func tick(elapsed: Double, wall: () -> Double, spinPaused: Bool) -> Bool {
+        let poseTime: Double
+        if let stepRate, stepRate > 0 {
+            let index = Int64((elapsed * stepRate).rounded(.down))
+            guard index != step else { return false }
+            step = index
+            poseTime = Double(index) / stepRate
+        } else {
+            step = nil
+            poseTime = elapsed
+        }
+        if started, !spinPaused { spinTime += max(poseTime - time, 0) }
+        started = true
+        time = poseTime
+        wallTime = wall()
+        return true
+    }
+}
