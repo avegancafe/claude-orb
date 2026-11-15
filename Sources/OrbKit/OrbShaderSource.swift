@@ -13,28 +13,38 @@ struct Uniforms {
     float4x4 model;       // spin and tilt
     float4x4 projection;  // orthographic, fits the orb to the view
     float4 spike;         // x height, y body angular width, z tip narrowness, w tip share
+    float4 flankRing;     // x cos of spike reach, y ring amount, z ring wavenumber, w ring phase
     float4 warble;        // x amplitude, y speed, z scale, w time (seconds)
+    float4 warbleDetail;  // x octaves, y lacunarity, z gain, w per-octave speed-up
+    float4 flow;          // x warble warp, y flank warp, z wave source count
+    float4 wave;          // x amplitude, y wavenumber, z phase
     float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
 };
+
+// Buffer 2 ("shape") holds, per frame: for each spike, its body (xyz
+// direction, w height multiplier) then its tip (xyz direction, w width
+// multiplier); then each wave source (xyz direction, w phase offset).
 
 struct VertexOut {
     float4 position [[position]];
     float3 normal;
 };
 
-// Gradient noise, used for the warble.
-static float3 hash3(float3 p) {
-    p = float3(dot(p, float3(127.1, 311.7, 74.7)),
-               dot(p, float3(269.5, 183.3, 246.1)),
-               dot(p, float3(113.5, 271.9, 124.6)));
-    return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+// Integer hash (pcg3d) to a gradient in -1...1. Exact for any cell
+// coordinate, so the noise stays smooth however far time has carried it.
+static float3 hash3(float3 cell) {
+    uint3 v = as_type<uint3>(int3(cell)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return float3(v) * (2.0 / 4294967295.0) - 1.0;
 }
 
 static float gradientNoise(float3 p) {
     float3 i = floor(p);
-    float3 f = fract(p);
+    float3 f = p - i;
     float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float n000 = dot(hash3(i + float3(0, 0, 0)), f - float3(0, 0, 0));
     float n100 = dot(hash3(i + float3(1, 0, 0)), f - float3(1, 0, 0));
@@ -48,52 +58,103 @@ static float gradientNoise(float3 p) {
                mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
 }
 
-// Distance from the centre to the surface along unit direction p.
-//
-// Each spike is a soft gaussian body with a narrower gaussian tip on top, so
-// it has rounded flanks and a rounded point, like ferrofluid. Spikes are
-// summed rather than max-ed, so neighbours melt into each other like
-// metaballs instead of meeting at a crease. `spikes[i].w` is that spike's
-// current height (it swells and shrinks over time).
-static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *spikes) {
-    float total = 0.0;
-    uint count = uint(U.material.w);
-    float bodyWidth = U.spike.y;
-    float tipWidth = U.spike.y * U.spike.z;
-    for (uint i = 0; i < count; i++) {
-        float a = acos(clamp(dot(p, spikes[i].xyz), -1.0, 1.0));
-        float xb = a / bodyWidth;
-        if (xb < 2.5) {
-            float body = exp(-3.0 * xb * xb);
-            float xt = a / tipWidth;
-            float tip = exp(-3.0 * xt * xt);
-            total += spikes[i].w * mix(body, tip, U.spike.w);
-        }
-    }
-
-    // Warble: noise whose own coordinates are pushed around by more noise
-    // (domain warping), so the surface gurgles and folds instead of sliding.
+// A slowly churning vector field. It warps the warble's own coordinates and
+// drags the spikes sideways, so both fold and gurgle instead of sliding.
+static float3 flowField(float3 p, constant Uniforms &U) {
     float t = U.warble.w * U.warble.y;
     float3 q = p * U.warble.z;
-    float3 warp = float3(gradientNoise(q + float3(0.0, t * 0.7, 0.0)),
-                         gradientNoise(q + float3(5.2, -t * 0.6, 1.3)),
-                         gradientNoise(q + float3(-3.1, 2.7, t * 0.8)));
-    float3 r = q + 0.9 * warp;
-    float w = gradientNoise(r + float3(0.0, t, 0.0))
-            + 0.4 * gradientNoise(r * 2.1 + float3(t * 1.3, 0.0, -t * 0.7));
-
-    return 1.0 + U.spike.x * total + U.warble.x * w;
+    return float3(gradientNoise(q + float3(0.0, t * 0.7, 0.0)),
+                  gradientNoise(q + float3(5.2, -t * 0.6, 1.3)),
+                  gradientNoise(q + float3(-3.1, 2.7, t * 0.8)));
 }
 
-static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *spikes) {
+// Spikes, in units of the average spike height.
+//
+// Each spike is a soft gaussian body with a narrower gaussian tip on top, so
+// it has rounded flanks and a rounded point, like ferrofluid. The tip's axis
+// leans off the body's, so the spike bends. Rings of bulge climb each spike
+// by modulating its width with a wave along the angle from its axis. Spikes
+// are summed rather than max-ed, so neighbours melt into each other like
+// metaballs instead of meeting at a crease.
+static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape) {
+    float total = 0.0;
+    uint count = uint(U.material.w);
+    for (uint i = 0; i < count; i++) {
+        float4 body = shape[2 * i];
+        float4 tip = shape[2 * i + 1];
+        float c = dot(p, body.xyz);
+        if (c < U.flankRing.x) { continue; }
+        float a = acos(clamp(c, -1.0, 1.0));
+        // Rings fade out towards the spike's foot, so they climb the spike
+        // instead of terracing the core around it. 2.39996 rad (the golden
+        // angle) staggers them from spike to spike.
+        float xr = a / U.spike.y;
+        float ring = 1.0 + U.flankRing.y * exp(-1.5 * xr * xr)
+                         * sin(U.flankRing.z * a + U.flankRing.w + float(i) * 2.39996);
+        float bodyWidth = U.spike.y * tip.w * ring;
+        float xb = a / bodyWidth;
+        float bodyShape = exp(-3.0 * xb * xb);
+        float at = acos(clamp(dot(p, tip.xyz), -1.0, 1.0));
+        float xt = at / (bodyWidth * U.spike.z);
+        float tipShape = exp(-3.0 * xt * xt);
+        total += body.w * mix(bodyShape, tipShape, U.spike.w);
+    }
+    return total;
+}
+
+// Warble, in units of its amplitude: big slow blobs plus finer, faster,
+// weaker layers on top, all on warped coordinates.
+static float warbleField(float3 p, float3 flow, constant Uniforms &U) {
+    float t = U.warble.w * U.warble.y;
+    float3 r = p * U.warble.z + U.flow.x * flow;
+    float total = 0.0, amplitude = 1.0, frequency = 1.0, speed = 1.0;
+    int octaves = int(U.warbleDetail.x);
+    for (int o = 0; o < octaves; o++) {
+        float s = (o % 2 == 0) ? 1.0 : -1.0;
+        float3 drift = float3(0.5 * s, 1.0, -0.3 * s) * (t * speed);
+        total += amplitude * gradientNoise(r * frequency + drift + float3(17.3 * o, 0.0, 9.1 * o));
+        amplitude *= U.warbleDetail.z;
+        frequency *= U.warbleDetail.y;
+        speed *= U.warbleDetail.w;
+    }
+    return total;
+}
+
+// Travelling waves: rings spreading from each wave source across the whole
+// surface. Faded by sin² of the distance, so they vanish smoothly at the
+// source and at its far side instead of making a dimple.
+static float waveField(float3 p, constant Uniforms &U, constant float4 *shape) {
+    uint first = 2 * uint(U.material.w);
+    uint count = uint(U.flow.z);
+    float total = 0.0;
+    for (uint s = 0; s < count; s++) {
+        float4 source = shape[first + s];
+        float c = clamp(dot(p, source.xyz), -1.0, 1.0);
+        total += (1.0 - c * c) * sin(U.wave.y * acos(c) - U.wave.z + source.w);
+    }
+    return U.wave.x * total;
+}
+
+// Distance from the centre to the surface along unit direction p: the core
+// sphere plus one term per kind of shape. Marks will join as more terms.
+static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape) {
+    float3 flow = flowField(p, U);
+    float3 spikeP = normalize(p + U.flow.y * flow);
+    return 1.0
+         + U.spike.x * spikeField(spikeP, U, shape)
+         + U.warble.x * warbleField(p, flow, U)
+         + waveField(p, U, shape);
+}
+
+static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape) {
     float3 p = normalize(dir);
-    return p * surfaceRadius(p, U, spikes);
+    return p * surfaceRadius(p, U, shape);
 }
 
 vertex VertexOut orb_vertex(uint vid [[vertex_id]],
                             const device packed_float3 *positions [[buffer(0)]],
                             constant Uniforms &U [[buffer(1)]],
-                            constant float4 *spikes [[buffer(2)]]) {
+                            constant float4 *shape [[buffer(2)]]) {
     float3 p = normalize(float3(positions[vid]));
 
     // Recompute the normal from the displaced surface by finite differences,
@@ -102,9 +163,9 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
     float3 t1 = normalize(cross(p, helper));
     float3 t2 = cross(p, t1);
     const float e = 0.003;
-    float3 p0 = surfacePoint(p, U, spikes);
-    float3 pa = surfacePoint(p + e * t1, U, spikes);
-    float3 pb = surfacePoint(p + e * t2, U, spikes);
+    float3 p0 = surfacePoint(p, U, shape);
+    float3 pa = surfacePoint(p + e * t1, U, shape);
+    float3 pb = surfacePoint(p + e * t2, U, shape);
     float3 n = normalize(cross(pa - p0, pb - p0));
     if (dot(n, p) < 0.0) { n = -n; }
 
