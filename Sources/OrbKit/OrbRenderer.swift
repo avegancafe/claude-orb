@@ -19,6 +19,7 @@ struct OrbUniforms {
     var celTones: SIMD4<Float>
     var outline: SIMD4<Float>
     var lines: SIMD4<Float>
+    var rim: SIMD4<Float>
 }
 
 /// The shading models the fragment shader knows; must match `shade` there.
@@ -412,7 +413,7 @@ public final class OrbRenderer {
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),
             shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero,
             // Depth runs 0...1 across 2 × maxRadius object units.
-            outline: [0, 0, 0, 2 * r], lines: .zero
+            outline: [0, 0, 0, 2 * r], lines: .zero, rim: .zero
         ).with(shading: theme.shading)
     }
 
@@ -431,7 +432,8 @@ extension OrbUniforms {
         var u = self
         switch shading {
         case .smooth(let smooth):
-            u.shading = [ShadingModel.smooth.rawValue, smooth.roughness, smooth.specularStrength, 0]
+            u.shading = [ShadingModel.smooth.rawValue, smooth.roughness, smooth.specularStrength, smooth.rimPower]
+            u.rim = SIMD4<Float>(smooth.rimColor, smooth.rimStrength)
         case .cel(let cel):
             u.shading = [ShadingModel.cel.rawValue, 0, 0, 0]
             u.cel = [Float(cel.bandCount), cel.specularCutoff, cel.specularTone, cel.outlineTone]

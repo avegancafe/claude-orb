@@ -19,12 +19,13 @@ struct Uniforms {
     float4 material;      // z ambient
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
-    float4 shading;       // x model (0 smooth, 1 cel), y roughness, z specular strength
+    float4 shading;       // x model (0 smooth, 1 cel), y roughness, z specular strength, w smooth rim power
     float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
     float4 celThresholds; // where bands 1, 2, 3 begin
     float4 celTones;      // bands 0...3, as multipliers on the colour
     float4 outline;       // x outer ink width, y pin ink width, z interior line width, w object units per NDC depth
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
+    float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
 };
 
 // Buffer 2 ("waves") holds the wave height at each render-mesh point, from
@@ -214,7 +215,8 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
 }
 
 // Smooth, semi-matte shading: soft wrapped diffuse plus a sky/ground ambient
-// fill, and a broad, faint highlight.
+// fill, a broad, faint highlight, and (if the theme has one) a fresnel rim
+// light round the silhouette. The view looks down -z, so n.z is facing.
 static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
     float3 l = normalize(U.lightDir.xyz);
     float3 h = normalize(l + float3(0.0, 0.0, 1.0));
@@ -226,7 +228,8 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
     float3 diffuse = base * (ambient * hemi + (1.0 - ambient) * wrap);
     float shininess = mix(80.0, 4.0, roughness);
     float spec = pow(saturate(dot(n, h)), shininess) * specStrength * saturate(dot(n, l));
-    return saturate(diffuse + spec);
+    float3 rim = U.rim.rgb * U.rim.w * pow(1.0 - saturate(n.z), max(U.shading.w, 1.0));
+    return saturate(diffuse + spec + rim);
 }
 
 // The theme's shading model. A new model is a new function and a new case here

@@ -23,6 +23,27 @@ public enum OrbLook {
     /// in front. Kept off the view axis so the highlight never sits dead centre.
     public static let lightDirection = SIMD3<Float>(-0.5, 0.6, 0.65)
 
+    // MARK: J2 Navy theme (one navy, semi-gloss, a cool rim)
+
+    /// J2 Brand Navy, #292D4E (ADR-0001), the theme's only colour.
+    public static let navyColor = SIMD3<Float>(41, 45, 78) / 255
+    /// Glossier than Ferrofluid's semi-matte: a tighter, brighter highlight
+    /// gives the dark body its shape.
+    public static let navyRoughness: Float = 0.42
+    /// Strength of the semi-gloss highlight.
+    public static let navySpecularStrength: Float = 0.3
+    /// More ambient fill than Ferrofluid, so the shadow side of a body this
+    /// dark stays navy instead of going black.
+    public static let navyAmbient: Float = 0.5
+    /// Tint of the rim light round the silhouette: a cool, pale blue. Light,
+    /// not a second body colour: it only shows at grazing angles.
+    public static let navyRimColor = SIMD3<Float>(0.62, 0.72, 1.0)
+    /// How bright the rim light gets at the very edge, so the silhouette
+    /// holds on a dark wallpaper.
+    public static let navyRimStrength: Float = 0.5
+    /// Fresnel falloff: higher keeps the rim to a thinner band at the edge.
+    public static let navyRimPower: Float = 2.5
+
     // MARK: Cel theme (toon bands, a hard highlight, an ink outline, on twos)
 
     // Every tone is the theme's one colour, darkened (a multiplier on it) or

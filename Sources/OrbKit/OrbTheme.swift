@@ -19,6 +19,13 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var roughness: Float
         /// Strength of the soft highlight.
         public var specularStrength: Float
+        /// Tint of the fresnel rim light round the silhouette (light, not a
+        /// body colour).
+        public var rimColor: SIMD3<Float> = .zero
+        /// The rim light's brightness at the very edge; 0 for none.
+        public var rimStrength: Float = 0
+        /// The rim's fresnel falloff: higher is a thinner band.
+        public var rimPower: Float = 3
     }
 
     public struct Cel: Equatable, Sendable {
@@ -99,6 +106,15 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         shading: .smooth(Smooth(roughness: OrbLook.roughness, specularStrength: OrbLook.specularStrength)),
         motion: .standard, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
 
+    /// J2 Brand Navy: the ferrofluid's physics in one deep navy, semi-gloss,
+    /// with a cool rim light so the silhouette reads on dark desktops too.
+    public static let navy = OrbTheme(
+        id: "navy", name: "J2 Navy", color: OrbLook.navyColor, ambient: OrbLook.navyAmbient,
+        shading: .smooth(Smooth(
+            roughness: OrbLook.navyRoughness, specularStrength: OrbLook.navySpecularStrength,
+            rimColor: OrbLook.navyRimColor, rimStrength: OrbLook.navyRimStrength, rimPower: OrbLook.navyRimPower)),
+        motion: .standard, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+
     /// The same orange fluid, cel-shaded and animated on twos.
     public static let cel = OrbTheme(
         id: "cel", name: "Cel", color: OrbLook.color, ambient: OrbLook.ambient,
@@ -113,7 +129,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         motion: .standard, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
     /// Every theme, in menu order.
-    public static let all: [OrbTheme] = [.ferrofluid, .cel]
+    public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy]
 
     public static let `default` = OrbTheme.ferrofluid
 
