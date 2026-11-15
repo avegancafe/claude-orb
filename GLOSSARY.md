@@ -4,7 +4,7 @@
 
 **Theme**: one complete look for the orb: its body colour, shading, and the physics its fluid follows. Each theme has exactly one body colour, and the red pin is the only exception in every theme.
 
-**Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows.
+**Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows. A session is ongoing from its start until it ends: either it closes, or its `claude` process goes away, or it stays silent for a very long time.
 
 **Magnet**: the imagined pull above each ongoing session's anchor that draws its tower up out of the fluid. A magnet appears when the session starts, pulls a little harder or eases off as the session works, yanks on each question, and vanishes when the session ends. While it's there it also flutters, pulling a little harder or softer at random moments, so its tower never stands perfectly still.
 
@@ -25,7 +25,8 @@
 **Live state**: what a session is doing right now. It's shown by motion, never color:
 - **Waiting**: the session needs the user. Its tower keeps bobbing and a **pin** stands at its tip.
 - **Working**: rings ripple outward from the tower's foot.
-- **Done**: the tower has snapped back, and its valley lies still.
+- **Done**: the session has finished its turn but is still open. Its tower keeps standing, quietly, with only a gentle flutter.
+- **Ended**: the session is closed, or its process has gone away. Its tower snaps back, and its valley lies still.
 
 **Pin**: a small Anthropic-red marker at the tip of a waiting session's tower. It's the only element that isn't the theme's body colour.
 
