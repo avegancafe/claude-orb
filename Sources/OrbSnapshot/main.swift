@@ -20,7 +20,8 @@
 // snapback` ends a long session 0.35 s before the frame, mid snap-back;
 // `--scenario rain` renders 0.35 s after the latest raindrop to land on the
 // side facing the viewer (so the frame's time moves to then); `--scenario
-// click` presses the middle of the ball firmly 0.2 s before the frame.
+// click` presses the middle of the ball firmly, early enough that all three
+// of its burst's rings are out (0.4 s after the last pulse).
 //
 // `--spin 20` turns the orb 20° further than its time would, with everything
 // else (the fluid, the shimmer) held at that time: two renders a few degrees
@@ -242,8 +243,10 @@ func playRain(_ renderer: OrbRenderer, before time: Double) -> Double {
 /// No sessions; a firm trackpad press in the middle of the ball 0.2 s before `time`.
 func playClick(_ renderer: OrbRenderer, until time: Double) {
     let motion = renderer.theme.motion
-    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - 0.2, rotationSpeed: motion.rotationSpeed)
-    renderer.fluid.advance(to: time - 0.2, marks: [])
+    // Long enough before the frame for the burst's last pulse to have gone in.
+    let lead = 2 * motion.clickPulseGap + 0.4
+    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - lead, rotationSpeed: motion.rotationSpeed)
+    renderer.fluid.advance(to: time - lead, marks: [])
     renderer.fluid.poke(ClickRipple.Impulse(direction: middle, share: ClickRipple.share(pressure: 0.8, stage: 1)))
-    play(renderer, from: time - 0.2, to: time) { _ in [] }
+    play(renderer, from: time - lead, to: time) { _ in [] }
 }
