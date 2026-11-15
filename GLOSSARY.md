@@ -28,6 +28,8 @@
 - **Done**: the session has finished its turn but is still open. Its tower keeps standing, quietly, with only a gentle flutter.
 - **Ended**: the session is closed, or its process has gone away. Its tower snaps back, and its valley lies still.
 
+**Anticipation**: a slight, restless trembling of the whole orb while any session is waiting on the user, as if it can't wait for an answer. It grows a little with the number of waiting sessions and how long they've waited, and settles once nobody is waiting.
+
 **Pin**: a small Anthropic-red marker at the tip of a waiting session's tower. It's the only element that isn't the theme's body colour.
 
 **Peek**: the small panel a pin opens when you click it. It shows the waiting session's name, project folder, the exact question it's asking and how long it has waited, plus a way to jump to the session. Named after the same panel in Claude Code's agent view.
