@@ -32,7 +32,8 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var wrap: Float
         public var glowStrength: Float
         public var glowPower: Float
-        public var coreDarkening: Float
+        public var coreGlow: Float
+        public var corePower: Float
         public var stickerSize: Float
         public var stickerElongation: Float
         public var stickerLift: Float
@@ -44,10 +45,17 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var breathRate: Float
         public var boilRate: Float
         public var boilShare: Float
+        /// Share of the breath at rest; all of it at `jiggleFullSpeed`.
+        public var restBreath: Float
+        public var jiggleFullSpeed: Float
+        public var sparkleDensity: Float
+        public var sparkleCell: Float
+        public var sparkleLift: Float
     }
 
     public struct Urchin: Equatable, Sendable {
         public var paperLift: Float
+        public var paperGrain: Float
         /// Halftone cell, as a fraction of the view's height.
         public var dotCell: Float
         /// The smallest dot cell, in pixels.
@@ -208,11 +216,14 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             bandThresholds: SIMD3(OrbLook.jellyBandThresholds), bandTones: SIMD4(OrbLook.jellyBandTones),
             glowLift: OrbLook.jellyGlowLift, bandSoftness: OrbLook.jellyBandSoftness, wrap: OrbLook.jellyWrap,
             glowStrength: OrbLook.jellyGlowStrength, glowPower: OrbLook.jellyGlowPower,
-            coreDarkening: OrbLook.jellyCoreDarkening, stickerSize: OrbLook.jellyStickerSize,
+            coreGlow: OrbLook.jellyCoreGlow, corePower: OrbLook.jellyCorePower, stickerSize: OrbLook.jellyStickerSize,
             stickerElongation: OrbLook.jellyStickerElongation, stickerLift: OrbLook.jellyStickerLift,
             outlineWidth: OrbLook.jellyOutlineWidth, pinOutlineWidth: OrbLook.jellyPinOutlineWidth,
             outlineTone: OrbLook.jellyOutlineTone, outlineBreath: OrbLook.jellyOutlineBreath,
-            breathRate: OrbLook.jellyBreathRate, boilRate: OrbLook.jellyBoilRate, boilShare: OrbLook.jellyBoilShare)),
+            breathRate: OrbLook.jellyBreathRate, boilRate: OrbLook.jellyBoilRate, boilShare: OrbLook.jellyBoilShare,
+            restBreath: OrbLook.jellyRestBreath, jiggleFullSpeed: OrbLook.jellyJiggleFullSpeed,
+            sparkleDensity: OrbLook.jellySparkleDensity, sparkleCell: OrbLook.jellySparkleCell,
+            sparkleLift: OrbLook.jellySparkleLift)),
         motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
 
     /// A deep-violet sea urchin, printed: risograph halftone over drifting
@@ -220,7 +231,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public static let urchin = OrbTheme(
         id: "urchin", name: "Sea Urchin", color: OrbLook.urchinColor, ambient: OrbLook.urchinAmbient,
         shading: .urchin(Urchin(
-            paperLift: OrbLook.urchinPaperLift, dotCell: OrbLook.urchinDotCell, minDotPixels: OrbLook.urchinMinDotPixels,
+            paperLift: OrbLook.urchinPaperLift, paperGrain: OrbLook.urchinPaperGrain, dotCell: OrbLook.urchinDotCell, minDotPixels: OrbLook.urchinMinDotPixels,
             screenAngle: OrbLook.urchinScreenAngle, grain: OrbLook.urchinGrain,
             causticStrength: OrbLook.urchinCausticStrength, causticScale: OrbLook.urchinCausticScale,
             causticSpeed: OrbLook.urchinCausticSpeed, causticSharpness: OrbLook.urchinCausticSharpness,

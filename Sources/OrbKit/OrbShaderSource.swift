@@ -27,16 +27,20 @@ struct Uniforms {
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
     // The stylized models' own block. style: x time (wall-clock seconds,
-    // wrapped), y view height and z view width (pixels). Then per model:
+    // wrapped), y view height and z view width (pixels), w the share of
+    // Jelly's outline breath in play (more while its towers jiggle). Then
+    // per model:
     // Jelly (2): A xyz band thresholds, w band edge softness; B band tones;
-    //   C x wrap, y glow strength, z glow power, w core darkening;
+    //   C x wrap, y edge glow strength, z edge glow power, w core glow;
     //   D x glow lift, y sticker size, z sticker elongation, w sticker lift;
-    //   E x outline breath, y breath rate, z boil rate, w boil share.
+    //   E x outline breath, y breath rate, z boil rate, w boil share;
+    //   F x sparkle density, y sparkle cell (view heights), z sparkle lift,
+    //   w core glow power.
     // Sea urchin (3): A x paper lift, y dot cell (of the view height), z screen
     //   angle, w grain; B x caustic strength, y scale, z speed, w sharpness;
     //   C x wrap, y fog, z depth darkening, w specular; D xy misregistration,
     //   z ink gamma, w key line; E x smallest dot cell (pixels), y light level,
-    //   z bubble count, w bubble ring (share of radius). Fragment buffer 2
+    //   z bubble count, w bubble ring (share of radius); F x paper grain. Fragment buffer 2
     //   holds the bubbles: centre (xy, view heights from the top left) and
     //   radius (z).
     float4 style;
@@ -45,6 +49,7 @@ struct Uniforms {
     float4 styleC;
     float4 styleD;
     float4 styleE;
+    float4 styleF;
 };
 
 // Buffer 2 ("waves") holds the wave height at each render-mesh point, from
@@ -203,7 +208,10 @@ static float outlineBreath(float3 p, constant Uniforms &U) {
     float swell = sin(6.2831853 * U.styleE.y * t + 3.0 * styleNoise(p * 2.0 + 11.0));
     float boil = 2.0 * styleNoise(p * 3.0 + float3(step * 7.13, step * 3.71, 0.0)) - 1.0;
     float share = saturate(U.styleE.w);
-    return 1.0 + U.styleE.x * mix(swell, boil, share);
+    // Breathes gently at rest, fully while the towers jiggle; never more
+    // than the full breath, which the orb's size allows for.
+    float amount = U.styleE.x * saturate(U.style.w);
+    return 1.0 + amount * mix(swell, boil, share);
 }
 
 // The orb's vertex, pushed `extrude` further out along its normal (an ink
@@ -271,19 +279,21 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
 
 // Stylized models' shading (Jelly, Sea urchin).
 
-// Jelly: a candy gummy. Light wraps far round (it passes through jelly), the
-// thick core facing the viewer absorbs and darkens, and thin grazing edges
-// glow. That light is posterized into a few soft bands of the one colour,
-// the brightest lifted towards white, and a flat, near-white sticker
-// highlight sits where the surface faces the light.
-static float3 shadeJelly(float3 n, float3 base, constant Uniforms &U) {
+// Jelly: a candy gummy. Light wraps far round (it passes through jelly),
+// light scattered inside makes a bright inner core where the gummy is
+// deepest, and thin grazing edges glow a little too. That light is
+// posterized into a few soft bands of the one colour, the brightest lifted
+// towards white; a flat, near-white sticker highlight sits where the
+// surface faces the light, and a few sugar glints wink on the boil's steps.
+static float3 shadeJelly(float3 n, float3 base, float2 pixel, constant Uniforms &U) {
     float3 l = normalize(U.lightDir.xyz);
     float facing = saturate(n.z);
     float thin = 1.0 - facing;
     float ambient = U.material.z;
     float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
     float hemi = mix(0.6, 1.0, n.y * 0.5 + 0.5);
-    float light = (ambient * hemi + (1.0 - ambient) * wrap) * (1.0 - U.styleC.w * facing * facing)
+    float light = ambient * hemi + (1.0 - ambient) * wrap
+                + U.styleC.w * pow(facing, U.styleF.w)
                 + U.styleC.y * pow(thin, U.styleC.z);
     float soft = U.styleA.w;
 
@@ -307,6 +317,22 @@ static float3 shadeJelly(float3 n, float3 base, constant Uniforms &U) {
     float dot2 = 1.0 - length(float2(a + 0.95, b * 0.6 - 0.25)) / 0.22;  // the little dot beside it
     float sticker = max(step01(0.0, bean, 1.2), step01(0.0, dot2, 1.2)) * step(0.0, dot(n, h));
     colour = mix(colour, mix(base, float3(1.0), U.styleD.w), sticker);
+
+    // Sugar: in a few screen cells, a tiny glint at a random spot, picked
+    // afresh on each boil step.
+    float2 uv = pixel / max(U.style.y, 1.0);
+    float2 cell = uv / max(U.styleF.y, 1e-4);
+    float2 id = floor(cell);
+    float step = floor(U.style.x * U.styleE.z);
+    float pick = styleHash(float3(id, step * 1.37));
+    if (pick < U.styleF.x) {
+        float2 spot = 0.25 + 0.5 * float2(styleHash(float3(id, step + 11.0)), styleHash(float3(id, step + 23.0)));
+        float d = length(cell - id - spot);
+        // From the continuous cell coordinate: d itself jumps at cell borders.
+        float aa = max(length(fwidth(cell)) * 0.7, 1e-4);
+        float glint = 1.0 - smoothstep(0.16 - aa, 0.16 + aa, d);  // a glint's radius, in cells
+        colour = mix(colour, mix(base, float3(1.0), U.styleF.z), glint);
+    }
     return saturate(colour);
 }
 
@@ -363,7 +389,8 @@ static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms
     float key = smoothstep(U.styleD.w, U.styleD.w * 0.6, facing);
     ink = max(ink, key) * (1.0 - bare);
 
-    float3 paper = mix(base, float3(1.0), U.styleA.x);
+    float tooth = styleNoise(float3(uv * 90.0, 3.0)) * 0.6 + styleNoise(float3(uv * 260.0, 7.0)) * 0.4;
+    float3 paper = mix(base, float3(1.0), saturate(U.styleA.x + U.styleF.x * (2.0 * tooth - 1.0)));
     float3 colour = mix(paper, base, ink);
 
     // Bubbles: paper discs in an ink ring, with a bare highlight. Drawn on
@@ -406,7 +433,7 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 static float3 shade(VertexOut in, float3 base, constant Uniforms &U, constant float4 *bubbles) {
     switch (int(U.shading.x)) {
         case 1: return celShade(normalize(in.normal), base, U);
-        case 2: return shadeJelly(normalize(in.normal), base, U);
+        case 2: return shadeJelly(normalize(in.normal), base, in.position.xy, U);
         case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, U, bubbles);
         default: return smoothShade(normalize(in.normal), base, U);
     }
