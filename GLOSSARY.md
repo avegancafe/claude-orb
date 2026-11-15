@@ -1,30 +1,36 @@
 # Glossary
 
-**Orb**: the rotating, warbling, semi-matte orange spiky sphere the app draws. It is the app's only visible element.
+**Orb**: the rotating ball of fluid the app draws. With no sessions running it's smooth, apart from the occasional raindrop. It is the app's only visible element.
+
+**Theme**: one complete look for the orb: its body colour, shading, and the physics its fluid follows. Each theme has exactly one body colour, and the red pin is the only exception in every theme.
 
 **Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows.
 
-**Warble**: the orb's constant alien, gurgling surface motion. It never stops, and it isn't a live state. Pins don't warble.
+**Warble**: the orb's gentle, constant surface motion. It calms when few sessions are live. It isn't a live state, and pins don't warble.
+
+**Raindrop**: an occasional, semi-random impact on the surface that sends rings rippling across the fluid. It isn't a live state and means nothing about any session.
 
 **Anchor**: the point on the orb's surface a session claims when it starts, picked with Perlin noise. All of that session's marks are made there.
 
-**Mark**: any change a session makes to the orb's surface at its anchor. Peaks and valleys are marks.
+**Mark**: any change a session makes to the orb's surface at its anchor. Towers and valleys are marks.
 
-**Peak**: a raised mark. A session adds one each time it asks the user something.
+**Tower**: the spike an ongoing session pulls up out of the fluid at its anchor, as if a magnet above it were pulling. There is one tower per ongoing session. It grows taller as the session does more work, and each question it asks kicks it into a springy bounce.
 
-**Valley**: a sunken mark that deepens as the session does more work.
+**Snap-back**: what happens to a tower when its session ends. The tower drops back to the surface like released elastic, overshoots, rings down, and sends a ripple across the fluid.
+
+**Valley**: the deformation a finished session leaves at its anchor after its snap-back. The pull has stretched the surface past where it fully recovers, so it settles slightly deformed instead of back to smooth. Valleys erode over time.
 
 **Live state**: what a session is doing right now. It's shown by motion, never color:
-- **Waiting**: the session needs the user. Its peak twitches and a **pin** stands at the anchor.
-- **Working**: the valley ripples.
-- **Done**: the marks go still.
+- **Waiting**: the session needs the user. Its tower keeps bobbing and a **pin** stands at its tip.
+- **Working**: rings ripple outward from the tower's foot.
+- **Done**: the tower has snapped back, and its valley lies still.
 
-**Pin**: a small Anthropic-red marker at a waiting session's anchor. It's the only non-orange element.
+**Pin**: a small Anthropic-red marker at the tip of a waiting session's tower. It's the only element that isn't the theme's body colour.
 
 **Peek**: the small panel a pin opens when you click it. It shows the waiting session's name, project folder, the exact question it's asking and how long it has waited, plus a way to jump to the session. Named after the same panel in Claude Code's agent view.
 
-**Hover ripple**: the orb's surface responding to the pointer, with a ring spreading out from the cursor. It moves only the bare surface, never marks, so it can't be mistaken for a working valley's ripple. It isn't a live state.
+**Hover ripple**: the orb's surface responding to the pointer, with a ring spreading out from the cursor. It moves only the bare surface, never marks, so it can't be mistaken for a working tower's ripple. It isn't a live state.
 
-**Erosion**: the slow weathering that softens old marks over time, so the orb shows recent work and stays readable.
+**Erosion**: the slow weathering that softens valleys over time, so the orb shows recent work and stays readable.
 
 **History**: the full record of sessions and marks. It's stored in one portable file and moves between Macs by export and import.
