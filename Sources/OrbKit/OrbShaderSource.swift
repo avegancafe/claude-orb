@@ -16,8 +16,8 @@ struct Uniforms {
     float4 flankRing;     // x cos of spike reach, y ring amount, z ring wavenumber, w ring phase
     float4 warble;        // x amplitude, y speed, z scale, w time (seconds)
     float4 warbleDetail;  // x octaves, y lacunarity, z gain, w per-octave speed-up
-    float4 flow;          // x warble warp, y flank warp, z wave source count, w flank ring reach
-    float4 wave;          // x amplitude, y wavenumber, z phase
+    float4 flow;          // x warble warp, y flank warp, z drop count, w flank ring reach
+    float4 drop;          // x ring wavenumber
     float4 marks;         // x mark count, y valley ripple wavenumber, z peak width, w valley width
     float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
@@ -26,7 +26,8 @@ struct Uniforms {
 
 // Buffer 2 ("shape") holds, per frame: for each spike, its body (xyz
 // direction, w height multiplier) then its tip (xyz direction, w width
-// multiplier); then each wave source (xyz direction, w phase offset).
+// multiplier); then two per drop: centre (xyz) and ring height (w), then
+// ring radius (x) and envelope width (y), both in radians.
 //
 // Buffer 3 ("marks") holds three entries per mark: anchor (xyz) and peak
 // height (w); peak tip direction (xyz) and valley depth (w); valley ripple
@@ -125,19 +126,27 @@ static float warbleField(float3 p, float3 flow, constant Uniforms &U) {
     return total;
 }
 
-// Travelling waves: rings spreading from each wave source across the whole
-// surface. Faded by sin² of the distance, so they vanish smoothly at the
-// source and at its far side instead of making a dimple.
-static float waveField(float3 p, constant Uniforms &U, constant float4 *shape) {
+// Drops: trains of circular rings spreading out across the surface from
+// where each drop landed, by distance along the sphere. The train is a few
+// crests under a travelling envelope that widens and fades; trains from
+// different drops add up, so they interfere. Faded out right at the drop's
+// centre and on its far side, where all the rings meet in a point.
+static float dropField(float3 p, constant Uniforms &U, constant float4 *shape) {
     uint first = 2 * uint(U.material.w);
     uint count = uint(U.flow.z);
     float total = 0.0;
-    for (uint s = 0; s < count; s++) {
-        float4 source = shape[first + s];
-        float c = clamp(dot(p, source.xyz), -1.0, 1.0);
-        total += (1.0 - c * c) * sin(U.wave.y * acos(c) - U.wave.z + source.w);
+    for (uint i = 0; i < count; i++) {
+        float4 d0 = shape[first + 2 * i];
+        float4 d1 = shape[first + 2 * i + 1];
+        float d = acos(clamp(dot(p, d0.xyz), -1.0, 1.0));
+        float x = (d - d1.x) / d1.y;
+        if (abs(x) > 3.0) { continue; }
+        float envelope = exp(-x * x);
+        float nearCentre = 1.0 - exp(-(d * d) / 0.02);
+        float farSide = 1.0 - exp(-((3.14159265 - d) * (3.14159265 - d)) / 0.02);
+        total += d0.w * envelope * nearCentre * farSide * cos(U.drop.x * (d - d1.x));
     }
-    return U.wave.x * total;
+    return total;
 }
 
 // Marks: each session's peak in the middle of its valley. Returns the height
@@ -190,7 +199,7 @@ static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shap
     return 1.0
          + mark.y * U.spike.x * spikeField(spikeP, U, shape)
          + U.warble.x * warbleField(p, flow, U)
-         + waveField(p, U, shape)
+         + dropField(p, U, shape)
          + mark.x;
 }
 
