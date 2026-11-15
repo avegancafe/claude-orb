@@ -215,10 +215,22 @@ public final class OrbFluid {
                 push(at: drop.direction, strength: motion.raindropStrength, radius: OrbLook.raindropRadius)
             }
         }
-        for poke in pokes {
-            push(at: poke.direction, strength: motion.clickStrength * poke.share, radius: OrbLook.clickRadius)
+        // Each click is a short burst of pulses at one spot, each making its
+        // own ring. A burst starts on the first step after its click and
+        // keeps to the fluid's clock, so on Cel (stepped on twos) every
+        // pulse lands on a pose.
+        for b in bursts.indices {
+            let start = bursts[b].start ?? t
+            bursts[b].start = start
+            for (k, weight) in OrbLook.clickPulses.enumerated() {
+                let at = start + Double(k) * motion.clickPulseGap
+                guard at > t - Double(dt) + 1e-9, at <= t + 1e-9 else { continue }
+                push(at: bursts[b].impulse.direction, strength: motion.clickStrength * bursts[b].impulse.share * weight,
+                     radius: OrbLook.clickRadius)
+            }
         }
-        pokes = []
+        let lastPulse = Double(OrbLook.clickPulses.count - 1) * motion.clickPulseGap
+        bursts.removeAll { $0.start.map { $0 + lastPulse <= t + 1e-9 } ?? false }
 
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
@@ -262,12 +274,15 @@ public final class OrbFluid {
 
     /// A sharp downward push round `direction`: the surface's speed drops by
     /// up to `strength` there, falling off over `radius`. Not round a mark:
-    /// drops and clicks move only the bare surface.
+    /// drops and clicks move only the bare surface, and one landing within a
+    /// mark's clearance does nothing at all (a wide click's edge would
+    /// otherwise lap at the tower).
     private func push(at direction: SIMD3<Float>, strength: Float, radius: Float) {
         let centre = simd_normalize(direction)
         let reach = cos(min(3 * radius, .pi))
         let clear = OrbLook.markClearance
         let anchors = towers.values.map(\.mark.anchor)
+        if anchors.contains(where: { acos(min(max(simd_dot(centre, $0), -1), 1)) < clear }) { return }
         for i in points.indices {
             let c = simd_dot(points[i], centre)
             guard c >= reach else { continue }
@@ -277,7 +292,9 @@ public final class OrbFluid {
                 let a = acos(min(max(simd_dot(points[i], anchor), -1), 1))
                 weight *= Self.smoothstep(clear, clear * 1.4, a)
             }
-            speed[i] -= strength * weight
+            // However many clicks pile up on one spot, the surface there never
+            // moves faster than `pushMaxSpeed`, so the waves stay in hand.
+            speed[i] = max(speed[i] - strength * weight, min(speed[i], -OrbLook.pushMaxSpeed))
         }
     }
 
@@ -286,13 +303,21 @@ public final class OrbFluid {
         return t * t * (3 - 2 * t)
     }
 
-    /// Clicks waiting for the next step: where, and how hard (a share of the
-    /// theme's `clickStrength`).
-    private var pokes: [ClickRipple.Impulse] = []
+    /// Clicks' bursts still to land: where, how hard (a share of the
+    /// theme's `clickStrength`), and when the first pulse went in (nil until
+    /// the next step).
+    struct Burst {
+        var impulse: ClickRipple.Impulse
+        var start: Double?
+    }
+    private var bursts: [Burst] = []
 
-    /// A click ripple: pushes the surface at `impulse.direction` on the next step.
+    /// A click ripple: a burst of `OrbLook.clickPulses` pushes at
+    /// `impulse.direction`, the first on the next step, the rest
+    /// the theme's `clickPulseGap` apart. Pressure and the force-click boost (in
+    /// `impulse.share`) scale the whole burst.
     public func poke(_ impulse: ClickRipple.Impulse) {
-        pokes.append(impulse)
+        bursts.append(Burst(impulse: impulse, start: nil))
     }
 
     // MARK: Reading it

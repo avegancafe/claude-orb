@@ -211,6 +211,9 @@ public enum OrbLook {
     public static let urchinWaveSpeed: Float = 0.22
     public static let urchinWaveDamping: Float = 1.8
     public static let urchinWaveStiffness: Float = 2.5
+    /// Clicks underwater: the heavy fluid smears each pulse over a couple of
+    /// seconds, so a burst's pulses come this far apart: three slow thumps.
+    public static let urchinClickPulseGap: Double = 24 / animationStepRate
     /// The current: each spine's tip sways this far (radians), this many
     /// times a second, phase-shifted from spine to spine.
     public static let urchinCurrentSway: Float = 0.05
@@ -387,10 +390,24 @@ public enum OrbLook {
     public static let raindropStrength: Float = 0.9
     /// Raindrops: the push's angular radius, in radians.
     public static let raindropRadius: Float = 0.05
-    /// Clicks: how hard a full-strength click pushes, in core radii per second.
-    public static let clickStrength: Float = 1.6
-    /// Clicks: the push's angular radius, in radians: a fingertip, wider than a drop.
-    public static let clickRadius: Float = 0.08
+    /// Clicks: how hard a full-strength click's first pulse pushes, in core
+    /// radii per second.
+    public static let clickStrength: Float = 2.4
+    /// Clicks: the push's angular radius, in radians: a palm, far wider than a drop.
+    public static let clickRadius: Float = 0.16
+    /// Clicks: each click is a burst of pulses at the same spot, each sending
+    /// its own ring out; these are their strengths, as shares of the click's.
+    public static let clickPulses: [Float] = [1, 0.7, 0.5]
+    /// Clicks: seconds between a burst's pulses. The fluid's waves are slow
+    /// and soft (a pulse passes a point over about a second), so pulses much
+    /// closer than this merge into one dent; a second apart, each leaves its
+    /// own ring. A whole number of animation steps, so on Cel each pulse
+    /// lands on a pose.
+    public static let clickPulseGap: Double = 12 / animationStepRate
+    /// The fastest any push (a drop or a pile of clicks) leaves the surface
+    /// moving, in core radii per second: rapid force clicks on one spot stack
+    /// up to this and no further.
+    public static let pushMaxSpeed: Float = 8
     /// Clicks: a click fires this long after the button goes down (or on
     /// release, if sooner), so a press that turns into a drag can call it off.
     public static let clickCommitDelay: Double = 0.06

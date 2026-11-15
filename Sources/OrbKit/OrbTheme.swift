@@ -152,6 +152,9 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var raindropStrength: Float = OrbLook.raindropStrength
         /// Clicks: how hard a full-strength click pushes (core radii per second).
         public var clickStrength: Float = OrbLook.clickStrength
+        /// Clicks: seconds between a burst's pulses, long enough for each to
+        /// leave its own ring in this fluid. A whole number of animation steps.
+        public var clickPulseGap: Double = OrbLook.clickPulseGap
     }
 
     /// Stable name, kept in the settings.
@@ -312,7 +315,7 @@ extension OrbTheme.Motion {
         // Underwater, the "rain" is the odd drifting bump: rarer, and muffled
         // by the heavy fluid, so it pushes harder to show at all.
         raindropInterval: 7, raindropStrength: OrbLook.raindropStrength * 1.4,
-        clickStrength: OrbLook.clickStrength * 1.3)
+        clickStrength: OrbLook.clickStrength * 1.3, clickPulseGap: OrbLook.urchinClickPulseGap)
 }
 
 extension OrbTheme: CustomStringConvertible {
