@@ -85,7 +85,10 @@ public final class OrbRenderer {
     static let solidDepthFormat: MTLPixelFormat = .r32Float
     /// The look and motion to draw. Can change between frames.
     public var theme: OrbTheme {
-        didSet { fluid.motion = theme.motion }
+        didSet {
+            fluid.motion = theme.motion
+            chunks = JellyChunks(style: Self.chunkStyle(theme))
+        }
     }
     /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
@@ -95,6 +98,17 @@ public final class OrbRenderer {
     /// Where the user has turned the orb, on top of its automatic spin (view
     /// space; see `OrbSpin`).
     public var rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    /// The chunks hanging in Jelly's body (none for other themes).
+    public private(set) var chunks = JellyChunks(style: chunkStyle(.default))
+
+    static func chunkStyle(_ theme: OrbTheme) -> JellyChunks.Style {
+        guard case .jelly(let jelly) = theme.shading else {
+            var none = JellyChunks.Style.standard
+            none.count = 0
+            return none
+        }
+        return jelly.chunks
+    }
 
     public convenience init(
         device: MTLDevice,
@@ -116,6 +130,7 @@ public final class OrbRenderer {
     ) throws {
         self.device = device
         self.theme = theme
+        chunks = JellyChunks(style: Self.chunkStyle(theme))
         readsFramebuffer = fetch
 
         let options = MTLCompileOptions()
@@ -235,7 +250,6 @@ public final class OrbRenderer {
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation)
-        uniforms.style.w = breathShare(marks: drawnMarks)
         // A body that wobbles on impact (Jelly) squashes before it spins:
         // the pins ride along.
         let squash = fluid.bodySquash()
@@ -246,6 +260,7 @@ public final class OrbRenderer {
         // in Cel. Pins and bubbles ride along.
         anticipation.advance(to: wallTime ?? time, marks: drawnMarks)
         uniforms.model = anticipation.transform(at: wallTime ?? time, style: theme.anticipation) * uniforms.model
+        var jellyData = jellyShaderData(at: wallTime ?? time, model: uniforms.model)
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {
@@ -314,6 +329,8 @@ public final class OrbRenderer {
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.setFragmentBytes(
             &bubbleData, length: bubbleData.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
+        encoder.setFragmentBytes(
+            &jellyData, length: jellyData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
@@ -359,14 +376,21 @@ public final class OrbRenderer {
         encoder.endEncoding()
     }
 
-    /// How much of Jelly's outline breath is in play, 0...1: `restBreath`
-    /// while its towers are still, rising to all of it as its fastest tower
-    /// reaches `jiggleFullSpeed`. The outline breathes with the jiggle.
-    func breathShare(marks: [Mark]) -> Float {
-        guard case .jelly(let jelly) = theme.shading else { return 0 }
-        let fastest = marks.map { abs(fluid.towerSpeed($0.sessionID)) }.max() ?? 0
-        let jiggle = jelly.jiggleFullSpeed > 0 ? min(fastest / jelly.jiggleFullSpeed, 1) : 1
-        return jelly.restBreath + (1 - jelly.restBreath) * jiggle
+    /// Jelly's fragment buffer 3 for this frame, its chunks stepped to `time`
+    /// under the body's final transform `model`: six header entries (the
+    /// transform undone, the chunk count and the look values that don't fit
+    /// the uniforms; see the shader), then the chunks. Zeros for other themes.
+    func jellyShaderData(at time: Double, model: simd_float4x4) -> [SIMD4<Float>] {
+        guard case .jelly(let j) = theme.shading else { return [SIMD4<Float>](repeating: .zero, count: 6) }
+        chunks.advance(to: time, model: model, waveHeight: fluid.waveHeight(at:), impacts: fluid.recentImpacts)
+        let inverse = model.inverse
+        let c = j.chunks
+        return [SIMD4(inverse.columns.0.x, inverse.columns.0.y, inverse.columns.0.z, c.wrap),
+                SIMD4(inverse.columns.1.x, inverse.columns.1.y, inverse.columns.1.z, c.glint),
+                SIMD4(inverse.columns.2.x, inverse.columns.2.y, inverse.columns.2.z, c.glintPower),
+                SIMD4(Float(chunks.chunks.count), j.sheenPower, j.causticShimmerScale, 0),
+                SIMD4(j.horizon.lowerBound, j.horizon.upperBound, j.causticBand.lowerBound, j.causticBand.upperBound),
+                SIMD4(j.causticFade.lowerBound, j.causticFade.upperBound, 0, 0)] + chunks.shaderData()
     }
 
     /// Sea urchin's bubbles for this frame, as the shader reads them (none
@@ -470,7 +494,7 @@ public final class OrbRenderer {
             shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero,
             // Depth runs 0...1 across 2 × maxRadius object units.
             outline: [0, 0, 0, 2 * r], lines: .zero, rim: .zero,
-            // The stylized models' shimmer (Jelly's breath, Sea urchin's
+            // The stylized models' shimmer (Jelly's caustic and drifting chunks, Sea urchin's
             // caustics) runs on the wall clock, kept small for float precision.
             style: [Float((styleTime ?? time).truncatingRemainder(dividingBy: 3600)), viewport.y, viewport.x, 0],
             styleA: .zero, styleB: .zero, styleC: .zero, styleD: .zero, styleE: .zero, styleF: .zero
@@ -503,14 +527,12 @@ extension OrbUniforms {
             u.lines = [cel.interiorLineThreshold, cel.interiorLineFade, cel.edgeSoftness, 0]
         case .jelly(let j):
             u.shading = [ShadingModel.jelly.rawValue, 0, 0, 0]
-            u.cel.w = j.outlineTone  // the ink
-            u.outline = [j.outlineWidth, j.pinOutlineWidth, 0, u.outline.w]
-            u.styleA = SIMD4(j.bandThresholds, j.bandSoftness)
-            u.styleB = j.bandTones
-            u.styleC = [j.wrap, j.glowStrength, j.glowPower, j.coreGlow]
-            u.styleD = [j.glowLift, j.stickerSize, j.stickerElongation, j.stickerLift]
-            u.styleE = [j.outlineBreath, j.breathRate, j.boilRate, j.boilShare]
-            u.styleF = [j.sparkleDensity, j.sparkleCell, j.sparkleLift, j.corePower]
+            u.styleA = [j.absorption, j.seeThrough, j.backdropLevel, j.scatter]
+            u.styleB = [j.fresnelBase, j.groundLevel, j.skyLevel, j.wrap]
+            u.styleC = [j.specularStrength, j.shininess, j.refractiveIndex, j.sheen]
+            u.styleD = [j.towerPath, j.towerPathRamp, j.chunks.density, j.chunks.light]
+            u.styleE = [j.causticStrength, j.causticPower, j.causticLift, j.chunks.rounding]
+            u.styleF = [j.causticShimmer, j.causticRate, j.chunks.cloudiness, j.refractedPathShare]
         case .urchin(let r):
             u.shading = [ShadingModel.urchin.rawValue, 0, 0, 0]
             u.styleA = [r.paperLift, r.dotCell, 0, r.grain]

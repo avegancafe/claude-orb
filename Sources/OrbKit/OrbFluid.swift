@@ -495,6 +495,23 @@ public final class OrbFluid {
         return total > 0 ? weighted / total : 0
     }
 
+    /// The wave height over a rest-frame direction: the nearest wave-grid
+    /// point's, softly limited as drawn.
+    public func waveHeight(at direction: SIMD3<Float>) -> Float {
+        var best = 0, bestDot = -Float.infinity
+        for (i, p) in points.enumerated() {
+            let d = simd_dot(p, direction)
+            if d > bestDot { bestDot = d; best = i }
+        }
+        let top = OrbLook.waveMaxHeight
+        return top * tanh(height[best] / top)
+    }
+
+    /// Recent rocks' landings: where, how hard, and when.
+    var recentImpacts: [JellyChunks.Impact] {
+        impacts.map { JellyChunks.Impact(direction: $0.direction, share: $0.share, time: $0.time) }
+    }
+
     /// Starts again at rest at the next `advance`, whatever the time: for
     /// when the marks first arrive, so sessions already open stand still.
     public func restart() { time = nil }

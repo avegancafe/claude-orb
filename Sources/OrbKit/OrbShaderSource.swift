@@ -26,15 +26,19 @@ struct Uniforms {
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
     // The stylized models' own block. style: x time (wall-clock seconds,
-    // wrapped), y view height and z view width (pixels), w the share of
-    // Jelly's outline breath in play (more while its towers jiggle). Then
-    // per model:
-    // Jelly (2): A xyz band thresholds, w band edge softness; B band tones;
-    //   C x wrap, y edge glow strength, z edge glow power, w core glow;
-    //   D x glow lift, y sticker size, z sticker elongation, w sticker lift;
-    //   E x outline breath, y breath rate, z boil rate, w boil share;
-    //   F x sparkle density, y sparkle cell (view heights, at the front of
-    //   the orb), z sparkle lift, w core glow power.
+    // wrapped), y view height and z view width (pixels). Then per model:
+    // Jelly (2): A x absorption, y see-through, z backdrop level, w scatter;
+    //   B x fresnel base, y ground level, z sky level, w wrap; C x specular
+    //   strength, y shininess, z refractive index, w sheen; D x tower path,
+    //   y tower path ramp, z chunk density, w chunk light; E x caustic
+    //   strength, y caustic power, z caustic lift, w chunk rounding; F x
+    //   caustic shimmer, y shimmer rate, z chunk cloudiness, w the bent
+    //   path's share of the absorbing path. Fragment buffer 3 holds the
+    //   body's inverse transform (entries 0...2, columns, xyz) with the
+    //   chunks' wrap, glint and glint power (their w); 3 x chunk count, y
+    //   sheen power, z shimmer scale; 4 xy the room's horizon band, zw the
+    //   caustic's band in from the rim; 5 xy where it fades out at the
+    //   silhouette; then four entries per chunk (`JellyChunks.shaderData`).
     // Sea urchin (3): A x paper lift, y dot cell (view heights, at the front
     //   of the orb), z unused, w grain; B x caustic strength, y scale, z speed,
     //   w sharpness; C x wrap, y fog, z depth darkening, w specular; D xy
@@ -219,22 +223,6 @@ static float cellsPerPixel(float3 d, float n) {
     return step * n / (0.5 * M_PI_F);
 }
 
-// How much Jelly's outline swells at object-space point p: a slow breath
-// running round the silhouette, plus a boil held for a step at a time like
-// a hand-drawn line. 1 ± breath at most; 1 for every other model.
-static float outlineBreath(float3 p, constant Uniforms &U) {
-    if (int(U.shading.x) != 2) { return 1.0; }
-    float t = U.style.x;
-    float step = floor(t * U.styleE.z);
-    float swell = sin(6.2831853 * U.styleE.y * t + 3.0 * styleNoise(p * 2.0 + 11.0));
-    float boil = 2.0 * styleNoise(p * 3.0 + float3(step * 7.13, step * 3.71, 0.0)) - 1.0;
-    float share = saturate(U.styleE.w);
-    // Breathes gently at rest, fully while the towers jiggle; never more
-    // than the full breath, which the orb's size allows for.
-    float amount = U.styleE.x * saturate(U.style.w);
-    return 1.0 + amount * mix(swell, boil, share);
-}
-
 // The orb's vertex, pushed `extrude` further out along its normal (an ink
 // hull; 0 for the orb itself).
 static VertexOut orbVertex(uint vid, const device SurfaceVertex *surface, constant Uniforms &U, float extrude) {
@@ -260,7 +248,7 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
 vertex VertexOut orb_outline_vertex(uint vid [[vertex_id]],
                                     const device SurfaceVertex *surface [[buffer(6)]],
                                     constant Uniforms &U [[buffer(1)]]) {
-    return orbVertex(vid, surface, U, U.outline.x * outlineBreath(surface[vid].position.xyz, U));
+    return orbVertex(vid, surface, U, U.outline.x);
 }
 
 // Interior lines: a thinner hull. Its rim lands on the orb where a tower's
@@ -302,70 +290,152 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
 
 // Stylized models' shading (Jelly, Sea urchin).
 
-// Jelly: a candy gummy. Light wraps far round (it passes through jelly),
-// light scattered inside makes a bright inner core where the gummy is
-// deepest, and thin grazing edges glow a little too. That light is
-// posterized into a few soft bands of the one colour, the brightest lifted
-// towards white; a flat, near-white sticker highlight sits where the
-// surface faces the light, and a few sugar glints wink on the boil's steps.
-static float3 shadeJelly(float3 n, float3 base, float3 object, constant Uniforms &U) {
+// Jelly: see-through red jello, ray-traced through in one go. Each pixel
+// follows its ray into the body, bent at the surface (refraction), through
+// the core (the unit sphere in the rest frame; plus the tower it starts in,
+// if it starts out past the core) and through any chunk on the way (boxes
+// in the rest frame, `jelly` from entry 6). Along that path light is
+// absorbed (Beer-Lambert, the chunks denser), so thin edges are clear and
+// the deep middle a dark red; light scattered inside glows the jello's
+// colour where it absorbs; the nearest chunk's faces are lit by the light
+// that reaches them. On top: the room reflected (fresnel, all of it at the
+// edge), a wet highlight, and a caustic glow opposite the light.
+//
+// The window can only dim what's behind it, by one alpha, never filter it:
+// so alpha is how much the jello dims the desktop (green and blue's
+// absorption blended towards the mean, by `seeThrough`), and the red it lets
+// through past that is added as light over a backdrop of `backdropLevel`.
+// The result is premultiplied, raising alpha under any light brighter than
+// it, so a highlight stays a highlight.
+static float4 shadeJelly(VertexOut in, constant Uniforms &U, constant float4 *jelly) {
+    float3 n = normalize(in.normal);
     float3 l = normalize(U.lightDir.xyz);
+    float3 v = float3(0.0, 0.0, 1.0);
+    float3 base = max(U.color.rgb, float3(1e-3));
     float facing = saturate(n.z);
-    float thin = 1.0 - facing;
     float ambient = U.material.z;
-    float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
-    float hemi = mix(0.6, 1.0, n.y * 0.5 + 0.5);
-    float light = ambient * hemi + (1.0 - ambient) * wrap
-                + U.styleC.w * pow(facing, U.styleF.w)
-                + U.styleC.y * pow(thin, U.styleC.z);
-    float soft = U.styleA.w;
+    float third = 1.0 / 3.0;
 
-    float tone = U.styleB[0];
-    float lift = 0.0;
-    for (int i = 1; i < 4; i++) {
-        float k = step01(U.styleA[i - 1], light, soft);
-        tone = mix(tone, U.styleB[i], k);
-        if (i == 3) { lift = U.styleD.x * k; }
+    // The surface: the room reflected (Schlick's fresnel; brighter above
+    // the horizon), a small, sharp wet highlight and a faint sheen.
+    float fresnel = U.styleB.x + (1.0 - U.styleB.x) * pow(1.0 - facing, 5.0);
+    float3 bounce = reflect(-v, n);
+    float room = mix(U.styleB.y, U.styleB.z, smoothstep(jelly[4].x, jelly[4].y, bounce.y));
+    float3 h = normalize(l + v);
+    float nh = saturate(dot(n, h));
+    float shine = U.styleC.x * pow(nh, U.styleC.y) + U.styleC.w * pow(nh, jelly[3].y);
+    float3 surface = float3(fresnel * room + shine);
+
+    // The ray, bent towards the middle, in the rest frame (jelly 0...2: the
+    // body's transform undone), in view units.
+    float3 bent = refract(-v, n, 1.0 / max(U.styleC.z, 1.0));
+    if (dot(bent, bent) < 1e-6) { bent = -v; }
+    float3 o = in.object;
+    float3 d = jelly[0].xyz * bent.x + jelly[1].xyz * bent.y + jelly[2].xyz * bent.z;
+    float a = max(dot(d, d), 1e-6);
+    float b = dot(o, d);
+    float disc = b * b - a * (dot(o, o) - 1.0);
+    float enter = 0.0, leave = 0.0;
+    if (disc > 0.0) {
+        float root = sqrt(disc);
+        enter = max((-b - root) / a, 0.0);
+        leave = max((-b + root) / a, 0.0);
     }
-    float3 colour = mix(base * tone, float3(1.0), lift);
-
-    // The sticker: a bean in the plane across the highlight direction, long
-    // along the light's tilt.
-    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
-    float3 t1 = normalize(cross(float3(0.0, 0.0, 1.0), h) + float3(1e-4, 0.0, 0.0));
-    float3 t2 = cross(h, t1);
-    float a = dot(n, t1) / U.styleD.y;
-    float b = dot(n, t2) * U.styleD.z / U.styleD.y;
-    float bean = 1.0 - (a * a + b * b);
-    float dot2 = 1.0 - length(float2(a + 0.95, b * 0.6 - 0.25)) / 0.22;  // the little dot beside it
-    float sticker = max(step01(0.0, bean, 1.2), step01(0.0, dot2, 1.2)) * step(0.0, dot(n, h));
-    colour = mix(colour, mix(base, float3(1.0), U.styleD.w), sticker);
-
-    // Sugar: in a few cells on the gummy's surface, a tiny glint at a random
-    // spot, picked afresh on each boil step. The glints ride the surface as
-    // it turns; the light doesn't move.
-    float3 dir = normalize(object);
-    float cells = cellsPerFace(U.styleF.y * objectPerView(U));
-    SphereCell sc = sphereCell(dir, cells);
-    float2 id = floor(sc.g);
-    float3 key = float3(id.x + 131.0 * sc.face, id.y, 0.0);
-    float step = floor(U.style.x * U.styleE.z);
-    float pick = styleHash(key + float3(0.0, 0.0, step * 1.37));
-    if (pick < U.styleF.x) {
-        float2 spot = 0.25 + 0.5 * float2(styleHash(key + float3(0.0, 0.0, step + 11.0)),
-                                          styleHash(key + float3(0.0, 0.0, step + 23.0)));
-        float d = length(sc.g - id - spot);
-        // Antialiased from the direction, not the cell coordinate, which jumps
-        // at cell borders and the cube's seams. Where the cells crowd into
-        // under a few pixels, near the silhouette, the glints fade rather
-        // than flicker.
-        float across = cellsPerPixel(dir, cells);
-        float aa = max(across * 0.7, 1e-4);
-        float glint = 1.0 - smoothstep(0.16 - aa, 0.16 + aa, d);  // a glint's radius, in cells
-        glint *= 1.0 - smoothstep(0.35, 0.7, across);
-        colour = mix(colour, mix(base, float3(1.0), U.styleF.z), glint);
+    float tower = U.styleD.x * saturate((length(o) - 1.0) / max(U.styleD.y, 1e-4));
+    // A bent ray never cuts a short chord (a ball lens), so the edges would
+    // never thin out: the path absorbing the light is mostly the straight
+    // one, a share of the way to the bent one. The bent ray finds the chunks.
+    float3 s0 = -jelly[2].xyz;
+    float a0 = max(dot(s0, s0), 1e-6), b0 = dot(o, s0);
+    float disc0 = b0 * b0 - a0 * (dot(o, o) - 1.0);
+    float straight = 0.0;
+    if (disc0 > 0.0) {
+        float root0 = sqrt(disc0);
+        straight = max((-b0 + root0) / a0, 0.0) - max((-b0 - root0) / a0, 0.0);
     }
-    return saturate(colour);
+    float path = mix(straight, max(leave - enter, 0.0), U.styleF.w) + tower;
+
+    // The chunks on that stretch: how much of it each fills, and the
+    // nearest one's face.
+    uint count = uint(jelly[3].x);
+    float inChunks = 0.0, nearest = 1e9, chunkLength = 0.0, chunkTone = 1.0;
+    float3 chunkNormal = float3(0.0, 0.0, 1.0);
+    for (uint i = 0; i < count; i++) {
+        float4 c0 = jelly[6 + 4 * i];
+        float4 r0 = jelly[7 + 4 * i], r1 = jelly[8 + 4 * i], r2 = jelly[9 + 4 * i];
+        float3 ext = float3(r0.w, r1.w, r2.w);
+        float3 rel = o - c0.xyz;
+        float bb = dot(rel, d);
+        if (bb * bb - a * (dot(rel, rel) - dot(ext, ext)) <= 0.0) { continue; }  // misses its bounding sphere
+        float3 lo = float3(dot(rel, r0.xyz), dot(rel, r1.xyz), dot(rel, r2.xyz));
+        float3 ld = float3(dot(d, r0.xyz), dot(d, r1.xyz), dot(d, r2.xyz));
+        float3 safe = select(ld, float3(1e-6), abs(ld) < 1e-6);
+        float3 t1 = (-ext - lo) / safe, t2 = (ext - lo) / safe;
+        float3 tmin = min(t1, t2), tmax = max(t1, t2);
+        float tin = max(max(max(tmin.x, tmin.y), tmin.z), 0.0);
+        float tout = min(min(min(tmax.x, tmax.y), tmax.z), leave);
+        float len = tout - tin;
+        if (len <= 0.0) { continue; }
+        inChunks += len;
+        if (tin < nearest) {
+            nearest = tin;
+            chunkLength = len;
+            chunkTone = c0.w;
+            // The face it enters by (the slab crossed last), its corners
+            // rounded by bending the normal towards the box's middle.
+            float3 axis = tmin.x >= tmin.y && tmin.x >= tmin.z ? float3(1.0, 0.0, 0.0)
+                        : (tmin.y >= tmin.z ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0));
+            float3 local = -axis * sign(ld);
+            float3 hit = (lo + ld * tin) / ext;
+            local = normalize(mix(local, normalize(hit + float3(1e-5)), U.styleE.w));
+            float3 rest = r0.xyz * local.x + r1.xyz * local.y + r2.xyz * local.z;
+            chunkNormal = normalize((U.model * float4(rest, 0.0)).xyz);
+        }
+    }
+
+    // Beer-Lambert: `base` is what one reference path lets through; the
+    // chunks absorb `density` times as much.
+    float depth = U.styleA.x * (path + (U.styleD.z - 1.0) * inChunks);
+    float3 through = pow(base, float3(depth));
+    float absorbed = 1.0 - dot(through, float3(third));
+
+    // Light scattered inside: the jello's colour, where it absorbs.
+    float wrap = saturate((dot(n, l) + U.styleB.w) / (1.0 + U.styleB.w));
+    float lit = ambient + (1.0 - ambient) * wrap;
+    float3 glow = base * U.styleA.w * lit * absorbed;
+
+    // The nearest chunk's faces, lit by what reaches them through the jello
+    // in front; solid where the path through it is long, fading to nothing
+    // at its edges.
+    // Chunks are cloudy as well as dense: they scatter what's behind them
+    // away, so they hide the desktop more than their red alone would.
+    if (chunkLength > 0.0) {
+        float3 reach = pow(base, float3(U.styleA.x * nearest));
+        float solid = 1.0 - exp(-U.styleF.z * chunkLength);
+        float face = saturate((dot(chunkNormal, l) + jelly[0].w) / (1.0 + jelly[0].w));
+        float3 chunk = base * chunkTone * (ambient + (1.0 - ambient) * face) * U.styleD.w * reach;
+        float glint = jelly[1].w * pow(saturate(dot(chunkNormal, h)), jelly[2].w) * dot(reach, float3(third));
+        glow = mix(glow, chunk + glint, solid);
+        through *= 1.0 - solid;
+    }
+
+    // The caustic: light focused through the ball onto its far side, a soft
+    // glow inside the rim opposite the light, shimmering slowly.
+    float2 away = -normalize(l.xy);
+    float2 side = length(n.xy) > 1e-4 ? normalize(n.xy) : float2(0.0);
+    float rim = 1.0 - facing;
+    float caustic = U.styleE.x * pow(saturate(dot(side, away)), U.styleE.y)
+                  * smoothstep(jelly[4].z, jelly[4].w, rim) * (1.0 - smoothstep(jelly[5].x, jelly[5].y, rim));
+    float shimmer = 1.0 + U.styleF.x * (2.0 * styleNoise(normalize(o + float3(1e-5)) * jelly[3].z
+                                        + float3(0.0, 0.0, U.style.x * U.styleF.y)) - 1.0);
+    glow += mix(base, float3(1.0), U.styleE.z) * caustic * shimmer;
+
+    // Into one alpha, premultiplied.
+    float3 passed = through * (1.0 - fresnel);
+    float dims = mix(0.5 * (passed.g + passed.b), dot(passed, float3(third)), U.styleA.y);
+    float3 colour = saturate(surface + (1.0 - fresnel) * glow + max(passed - dims, 0.0) * U.styleA.z);
+    float alpha = max(1.0 - dims, max(colour.r, max(colour.g, colour.b)));
+    return float4(colour, alpha);
 }
 
 // Bright, thin lines where two drifting noise fields cross zero: the network
@@ -478,12 +548,14 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 
 // The theme's shading model. A new model is a new function and a new case here
 // (and in `ShadingModel` on the Swift side).
-static float3 shade(VertexOut in, float3 base, constant Uniforms &U, constant float4 *bubbles) {
+// Premultiplied: every model but Jelly is opaque.
+static float4 shade(VertexOut in, float3 base, constant Uniforms &U, constant float4 *bubbles,
+                    constant float4 *jelly) {
     switch (int(U.shading.x)) {
-        case 1: return celShade(normalize(in.normal), base, U);
-        case 2: return shadeJelly(normalize(in.normal), base, in.object, U);
-        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, in.object, in.world, U, bubbles);
-        default: return smoothShade(normalize(in.normal), base, U);
+        case 1: return float4(celShade(normalize(in.normal), base, U), 1.0);
+        case 2: return shadeJelly(in, U, jelly);
+        case 3: return float4(shadeUrchin(normalize(in.normal), base, in.position.xy, in.object, in.world, U, bubbles), 1.0);
+        default: return float4(smoothShade(normalize(in.normal), base, U), 1.0);
     }
 }
 
@@ -512,9 +584,9 @@ struct SolidOut {
 };
 
 fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
-                               constant float4 *bubbles [[buffer(2)]]) {
-    // Premultiplied alpha; the orb itself is fully opaque.
-    return { float4(shade(in, U.color.rgb, U, bubbles), 1.0), in.position.z };
+                               constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
+    // Premultiplied alpha: opaque, but for Jelly.
+    return { shade(in, U.color.rgb, U, bubbles, jelly), in.position.z };
 }
 
 fragment SolidOut pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
@@ -545,8 +617,8 @@ fragment float4 line_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[
 // interior: the outer outline also inks every fold it pokes through, and
 // there's no separate interior-line pass.
 fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
-                             constant float4 *bubbles [[buffer(2)]]) {
-    return float4(shade(in, U.color.rgb, U, bubbles), 1.0);
+                             constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
+    return shade(in, U.color.rgb, U, bubbles, jelly);
 }
 
 fragment float4 pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {

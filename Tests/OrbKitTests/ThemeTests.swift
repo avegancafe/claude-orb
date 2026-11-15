@@ -24,6 +24,18 @@ struct ThemeTests {
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [waiting], theme: theme)
         let red = PinRenderTests.redPixels(pixel, size: size, near: (size / 2, size / 2), radius: 8)
         #expect(red > 8, "\(theme.name): only \(red) pin-red pixels at the anchor")
+        // A red body (Jelly) passes that on its own: there, count only solid
+        // pixels of the pin's own hue, which the see-through crimson isn't.
+        let pinHue = OffscreenRenderTests.hue(OffscreenRenderTests.pixel(OrbLook.pinColor))
+        var solid = 0
+        for y in (size / 2 - 8)...(size / 2 + 8) {
+            for x in (size / 2 - 8)...(size / 2 + 8) {
+                let p = pixel(x, y)
+                if p.a == 255, PinRenderTests.isPinRed(p),
+                   OffscreenRenderTests.hueDistance(OffscreenRenderTests.hue(p), pinHue) <= 6 { solid += 1 }
+            }
+        }
+        #expect(solid > 8, "\(theme.name): only \(solid) solid pin-red pixels at the anchor")
     }
 
     @Test(arguments: OrbTheme.all, [0.0, 7.3])
@@ -35,8 +47,10 @@ struct ThemeTests {
         var near = 0, coloured = 0
         for y in 0..<size {
             for x in 0..<size {
+                // A see-through body: its premultiplied pixels keep their
+                // hue, but faint ones round it off.
                 let p = pixel(x, y)
-                guard p.a == 255, Self.chroma(p) > 0.04 else { continue }
+                guard theme.isTranslucent ? p.a > 64 : p.a == 255, Self.chroma(p) > 0.04 else { continue }
                 coloured += 1
                 if OffscreenRenderTests.hueDistance(OffscreenRenderTests.hue(p), want) <= 20 { near += 1 }
             }
@@ -109,9 +123,9 @@ struct ThemeTests {
 
     @Test(arguments: [OrbTheme.jelly, .urchin])
     func theShimmerMovesWithTheShapeHeldStill(theme: OrbTheme) throws {
-        // Jelly's breathing outline and Sea urchin's caustics change pixels
-        // over time even with the surface and spin frozen. (512 px: Jelly's
-        // sugar glints are under a pixel at smaller sizes.)
+        // Jelly's drifting chunks and shimmering caustic, and Sea urchin's
+        // caustics, change pixels over time even with the surface and spin
+        // frozen.
         let a = try Self.frame(theme, wall: 100, size: 512), b = try Self.frame(theme, wall: 101.3, size: 512)
         let changed = zip(a, b).filter { $0 != $1 }.count
         #expect(changed > 200, "\(theme.name): only \(changed) bytes changed")
@@ -147,25 +161,6 @@ struct ThemeTests {
         #expect(inkShare + paperShare > 0.6, "the dots' edges should be crisp: ink \(inkShare), paper \(paperShare)")
     }
 
-    @Test(arguments: [0.0, 7.3])
-    func jellyHasADarkInkOutline(time: Double) throws {
-        // The silhouette is inked in the deep green, the colour times its ink tone.
-        guard case .jelly(let jelly) = OrbTheme.jelly.shading else { Issue.record("not a jelly"); return }
-        let ink = OffscreenRenderTests.pixel(OrbTheme.jelly.color * jelly.outlineTone)
-        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, theme: .jelly)
-        var inked = 0, edges = 0
-        for y in 1..<(size - 1) {
-            for x in 1..<(size - 1) where pixel(x, y).a == 255 {
-                guard [(-1, 0), (1, 0), (0, -1), (0, 1)].contains(where: { pixel(x + $0.0, y + $0.1).a == 0 })
-                else { continue }
-                edges += 1
-                let p = pixel(x, y)
-                if abs(Int(p.r) - Int(ink.r)) + abs(Int(p.g) - Int(ink.g)) + abs(Int(p.b) - Int(ink.b)) <= 12 { inked += 1 }
-            }
-        }
-        #expect(Double(inked) / Double(edges) > 0.8, "\(inked) of \(edges) silhouette pixels inked")
-    }
-
     @Test(arguments: [OrbTheme.jelly, .urchin])
     func switchingThemesSwapsThePhysicsToo(theme: OrbTheme) throws {
         // A renderer switched to the theme mid-run steps its fluid with the
@@ -183,22 +178,5 @@ struct ThemeTests {
         let switched = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm), switchTo: theme)
         let fresh = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme), switchTo: nil)
         #expect(switched == fresh)
-    }
-
-    @Test func jellysOutlineBreathesHarderWhileItsTowersJiggle() throws {
-        let device = try #require(MTLCreateSystemDefaultDevice())
-        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .jelly)
-        guard case .jelly(let jelly) = OrbTheme.jelly.shading else { Issue.record("not a jelly"); return }
-        #expect(renderer.breathShare(marks: []) == jelly.restBreath)
-        // A magnet appears: its tower shoots up, and the breath swells.
-        let mark = Mark(anchor: [0, 0, 1], pull: 0.5, valley: 0.05, liveState: .working, phase: 1, sessionID: "j")
-        _ = try OffscreenRenderTests.pixels(renderer: renderer, size: 32, time: 0)  // the fluid starts flat
-        renderer.marks = [mark]
-        _ = try OffscreenRenderTests.pixels(renderer: renderer, size: 32, time: 0.15)
-        let rising = renderer.breathShare(marks: [mark])
-        #expect(rising > jelly.restBreath && rising <= 1, "breath share \(rising) while rising")
-        // Other themes have no breath at all.
-        renderer.theme = .urchin
-        #expect(renderer.breathShare(marks: [mark]) == 0)
     }
 }

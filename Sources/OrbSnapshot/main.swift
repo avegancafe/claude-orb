@@ -29,6 +29,10 @@
 // `--spin 20` turns the orb 20° further than its time would, with everything
 // else (the fluid, the shimmer) held at that time: two renders a few degrees
 // apart show what turns with the orb and what stays with the light.
+//
+// `--background checker` lays the frame over a grey-and-white checkerboard
+// (premultiplied "over", as the window server does) and writes it opaque, to
+// show what a see-through theme (Jelly) lets through.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -48,6 +52,11 @@ if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
 var scenario: String?
 if let i = rest.firstIndex(of: "--scenario"), i + 1 < rest.count {
     scenario = rest[i + 1]
+    rest.removeSubrange(i...(i + 1))
+}
+var background: String?
+if let i = rest.firstIndex(of: "--background"), i + 1 < rest.count {
+    background = rest[i + 1]
     rest.removeSubrange(i...(i + 1))
 }
 var extraSpin: Float = 0
@@ -102,6 +111,24 @@ let texture = try renderer.renderOffscreen(width: side, height: side, time: fram
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
 texture.getBytes(&bytes, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+
+if let background {
+    guard background == "checker" else {
+        FileHandle.standardError.write("unknown background \(background); checker\n".data(using: .utf8)!)
+        exit(2)
+    }
+    // Squares a 24th of the side, white and grey.
+    let square = max(side / 24, 1)
+    for y in 0..<side {
+        for x in 0..<side {
+            let bg: Float = ((x / square) + (y / square)) % 2 == 0 ? 1 : 0.55
+            let i = (y * side + x) * 4
+            let keep = 1 - Float(bytes[i + 3]) / 255
+            for c in 0..<3 { bytes[i + c] = UInt8(min(Float(bytes[i + c]) + keep * bg * 255, 255).rounded()) }
+            bytes[i + 3] = 255
+        }
+    }
+}
 
 // The renderer writes premultiplied BGRA, top row first.
 let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -199,12 +226,18 @@ func scenarioMark(
 }
 
 /// Steps the fluid through `marks(t)` from `start` to `end`, as the app would.
+/// A see-through theme draws a small frame each step instead, so its chunks
+/// are stepped (and sway) too.
 func play(_ renderer: OrbRenderer, from start: Double, to end: Double, marks: (Double) -> [Mark]) {
     var t = start
     while t < end - 1e-9 {
         t = min(t + 1.0 / 30, end)
         renderer.marks = marks(t)
-        renderer.fluid.advance(to: t, marks: renderer.marks)
+        if renderer.theme.isTranslucent {
+            _ = try? renderer.renderOffscreen(width: 32, height: 32, time: t)
+        } else {
+            renderer.fluid.advance(to: t, marks: renderer.marks)
+        }
     }
 }
 
