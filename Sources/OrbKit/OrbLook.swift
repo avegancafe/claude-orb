@@ -16,18 +16,40 @@ public enum OrbLook {
     public static let spikeHeight: Float = 0.66
     /// Angular radius of a spike's soft body on the core sphere, in radians.
     /// Bodies overlap and sum, so neighbouring spikes melt into each other.
-    public static let spikeWidth: Float = 0.34
+    public static let spikeWidth: Float = 0.27
     /// The tip's width as a fraction of the body's. Smaller is sharper, but
     /// the tip always stays rounded.
     public static let spikeTipNarrowness: Float = 0.38
     /// How much of a spike's height is the narrow tip rather than the soft body.
     public static let spikeTipShare: Float = 0.5
-    /// How much each spike swells and shrinks over time, as a fraction of its height.
-    public static let spikePulse: Float = 0.3
     /// How far each spike sways around its base direction, in radians.
     public static let spikeSway: Float = 0.07
-    /// How fast spikes swell and sway.
+    /// How fast spikes sway, and their widths breathe.
     public static let spikeMotionSpeed: Float = 0.45
+
+    // Ferrofluid bounce: each spike hangs from an imaginary magnet above it, a
+    // damped spring that gets kicked now and then and rings down.
+
+    /// Average bounce frequency, in radians per second (about 0.9 bounces a second).
+    public static let spikeBounceFrequency: Float = 5.5
+    /// Each spike's frequency is the average times 1 ± this, so they bob out of step.
+    public static let spikeBounceFrequencySpread: Float = 0.3
+    /// Average damping ratio: lower rings longer and springier, 1 doesn't bounce.
+    public static let spikeBounceDamping: Float = 0.16
+    /// Each spike's damping is the average times 1 ± this.
+    public static let spikeBounceDampingSpread: Float = 0.35
+    /// Average time between kicks for one spike, in seconds.
+    public static let spikeKickInterval: Double = 3.5
+    /// How irregular the kicks are: 0 on a steady beat, 1 anywhere in their slot.
+    public static let spikeKickIrregularity: Double = 0.9
+    /// How hard the strongest kick throws a spike, as a fraction of its height.
+    public static let spikeKickStrength: Float = 0.35
+    /// How hard a passing drop ring kicks a spike, as a fraction of its height,
+    /// for a ring at full height.
+    public static let spikeRingKickStrength: Float = 0.25
+    /// The furthest a bounce can stretch or squash a spike, as a fraction of
+    /// its height. Kicks that pile up are softly limited to this.
+    public static let spikeBounceLimit: Float = 0.3
 
     // Breaking the regularity, so the orb looks grown rather than machined.
 
@@ -46,9 +68,9 @@ public enum OrbLook {
     /// How far each tip leans off its body for good, in radians. Keep the lean
     /// plus the wobble under half a tip's width, or a tip splits off as a
     /// second point.
-    public static let spikeTipLean: Float = 0.025
+    public static let spikeTipLean: Float = 0.02
     /// How far each tip wobbles around its lean over time, in radians per axis.
-    public static let spikeTipWobble: Float = 0.012
+    public static let spikeTipWobble: Float = 0.01
 
     // MARK: Material (one semi-matte orange)
 
@@ -71,7 +93,7 @@ public enum OrbLook {
     /// How far the spin axis leans towards the viewer, in radians.
     public static let axisTilt: Float = 0.35
     /// Warble height, as a fraction of the core radius: the big slow blobs.
-    public static let warbleAmplitude: Float = 0.07
+    public static let warbleAmplitude: Float = 0.03
     /// How fast the warble churns.
     public static let warbleSpeed: Float = 0.45
     /// Size of the warble's blobs: higher means smaller, busier blobs.
@@ -82,7 +104,7 @@ public enum OrbLook {
     public static let warbleLacunarity: Float = 2.0
     /// How much weaker each warble layer is than the one before. Raise it for
     /// more fine ripple on the core.
-    public static let warbleGain: Float = 0.6
+    public static let warbleGain: Float = 0.5
     /// How much faster each warble layer churns than the one before.
     public static let warbleOctaveSpeedup: Float = 1.5
     /// How strongly the warble's coordinates are pushed around by more noise
@@ -104,19 +126,30 @@ public enum OrbLook {
     /// How fast flank rings climb towards the tip, in radians per second.
     public static let flankRingSpeed: Float = 0.05
 
-    // Travelling waves: slow rings spreading across the whole surface from a
-    // few drifting sources, like ripples on a liquid.
+    // Drops: circular ripples spreading out across the liquid from where a
+    // drop lands, at fixed pseudo-random times and places. Overlapping rings
+    // add up, so they interfere.
 
-    /// Wave height, as a fraction of the core radius.
-    public static let waveAmplitude: Float = 0.04
-    /// Distance between wave crests, in radians across the surface.
-    public static let waveLength: Float = 0.34
-    /// How fast the crests travel, in radians per second.
-    public static let waveSpeed: Float = 0.12
-    /// How many points the waves spread from. At most `maxWaveSources`.
-    public static let waveSourceCount = 3
-    /// How fast the wave sources wander over the orb, in radians per second.
-    public static let waveSourceDrift: Float = 0.05
+    /// How many drop sources take turns. About this many ring trains are on the surface at once.
+    public static let dropSourceCount = 3
+    /// Average time between drops from one source, in seconds.
+    public static let dropInterval: Double = 6
+    /// How long a drop's rings last, in seconds.
+    public static let dropLifetime: Double = 10
+    /// How fast the rings spread, in radians per second across the surface.
+    public static let dropSpeed: Float = 0.32
+    /// Distance between ring crests, in radians.
+    public static let dropWavelength: Float = 0.24
+    /// Width of a drop's train of rings when it lands, in radians.
+    public static let dropRingWidth: Float = 0.3
+    /// How fast the train widens, as a fraction of its starting width per second.
+    public static let dropRingSpread: Float = 0.15
+    /// Ring height, as a fraction of the core radius, as the drop lands.
+    public static let dropAmplitude: Float = 0.07
+    /// Time for a drop's rings to fade to about a third of their height, in seconds.
+    public static let dropDecay: Double = 5
+    /// Seconds a drop takes to rise in as it lands, and to fade out at the end of its life.
+    public static let dropEaseIn: Double = 0.6
 
     // MARK: Marks (peaks, valleys and erosion at session anchors)
 
@@ -148,14 +181,26 @@ public enum OrbLook {
     /// Marks eroded below this fraction of their full size aren't drawn.
     public static let markFadeThreshold: Float = 0.01
 
-    /// Waiting: how much a peak's height jitters, as a fraction of its height.
-    public static let peakTwitchHeight: Float = 0.14
-    /// Waiting: how far a peak's tip jerks sideways, in radians.
+    // Peaks bounce like the spikes: each hangs from its own spring.
+
+    /// How fast a peak bounces, in radians per second. A little quicker than the spikes.
+    public static let peakBounceFrequency: Float = 7
+    /// Each peak's frequency is the average times 1 ± this, so peaks bounce out of step.
+    public static let peakBounceFrequencySpread: Float = 0.15
+    /// A peak's damping ratio: lower rings longer.
+    public static let peakBounceDamping: Float = 0.12
+    /// How hard a new question kicks its peak, as a fraction of the peak's height.
+    public static let peakQuestionKick: Float = 0.45
+    /// Waiting: average time between the small kicks that make a peak twitch, in seconds.
+    public static let peakWaitKickInterval: Double = 0.7
+    /// Waiting: how irregular the twitch kicks are, 0 (steady) ... 1 (anywhere in their slot).
+    public static let peakWaitKickIrregularity: Double = 1
+    /// Waiting: how hard each twitch kick is, as a fraction of the peak's height.
+    public static let peakWaitKickStrength: Float = 0.12
+    /// The furthest a bounce can stretch or squash a peak, as a fraction of its height.
+    public static let peakBounceLimit: Float = 0.35
+    /// How far a peak's tip jerks sideways at its biggest bounce, in radians.
     public static let peakTwitchLean: Float = 0.02
-    /// Waiting: how fast the twitch jitters, in radians per second. Quick on purpose.
-    public static let peakTwitchSpeed: Float = 9
-    /// Waiting: how often twitches come in bursts, in radians per second.
-    public static let peakTwitchBurstRate: Float = 0.9
 
     /// Working: height of the rings rippling across a valley, as a fraction of the core radius.
     public static let valleyRippleAmplitude: Float = 0.014
@@ -172,8 +217,6 @@ public enum OrbLook {
     /// Frame rate of the always-on animation. Low on purpose: the orb runs all
     /// day on laptops.
     public static let framesPerSecond = 30
-    /// Upper bound on `waveSourceCount`, so the per-frame data stays small.
-    public static let maxWaveSources = 4
 }
 
 /// Where the orb sits inside its square view. Shared by the projection and the
@@ -190,19 +233,19 @@ public enum OrbGeometry {
     /// (the core sphere has radius 1). Noise can overshoot its nominal range a
     /// little, hence the 1.5.
     public static var maxRadius: Float {
-        let tallestSpike = OrbLook.spikeHeight * (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikePulse)
+        let tallestSpike = OrbLook.spikeHeight * (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikeBounceLimit)
         var warbleLayers: Float = 0, layer: Float = 1
         for _ in 0..<OrbLook.warbleOctaves {
             warbleLayers += layer
             layer *= OrbLook.warbleGain
         }
-        // Crests from different sources rarely line up, so two crests' worth.
-        let waves = OrbLook.waveAmplitude * Float(min(OrbLook.waveSourceCount, 2))
+        // Crests from different drops rarely line up, so two crests' worth.
+        let drops = OrbLook.dropAmplitude * Float(min(OrbLook.dropSourceCount, 2))
         // Marks clear the spikes around them and peaks stay below the tallest
         // spike, so only a working valley's ripple can add height.
-        let peak = OrbLook.peakMaxHeight * (1 + OrbLook.peakTwitchHeight)
+        let peak = OrbLook.peakMaxHeight * (1 + OrbLook.peakBounceLimit)
         let terrain = max(tallestSpike, peak) + OrbLook.valleyRippleAmplitude
-        return 1 + terrain + OrbLook.warbleAmplitude * warbleLayers * 1.5 + waves
+        return 1 + terrain + OrbLook.warbleAmplitude * warbleLayers * 1.5 + drops
     }
 
     /// Normalized-device units per object unit.

@@ -87,7 +87,8 @@ final class OrbView: MTKView, MTKViewDelegate {
         renderer.encode(
             into: commandBuffer, pass: pass,
             time: now - startTime,
-            aspect: Float(size.width / max(size.height, 1)))
+            aspect: Float(size.width / max(size.height, 1)),
+            wallTime: Date().timeIntervalSinceReferenceDate)
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }

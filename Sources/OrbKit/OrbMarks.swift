@@ -14,13 +14,48 @@ public struct Mark: Equatable, Sendable {
     public var liveState: LiveState
     /// Fixed per session, so no two marks move in step. 0..<2π.
     public var phase: Float
+    /// When the session asked its latest questions, in seconds since the
+    /// reference date (`Date.timeIntervalSinceReferenceDate`). Each one
+    /// kicked the peak.
+    public var questionTimes: [Double]
+    /// When the current wait started, on the same clock; nil unless waiting.
+    /// From then on the peak keeps getting small kicks: its twitch.
+    public var waitingSince: Double?
 
-    public init(anchor: SIMD3<Float>, peakHeight: Float, valleyDepth: Float, liveState: LiveState, phase: Float) {
+    public init(
+        anchor: SIMD3<Float>, peakHeight: Float, valleyDepth: Float, liveState: LiveState, phase: Float,
+        questionTimes: [Double] = [], waitingSince: Double? = nil
+    ) {
         self.anchor = anchor
         self.peakHeight = peakHeight
         self.valleyDepth = valleyDepth
         self.liveState = liveState
         self.phase = phase
+        self.questionTimes = questionTimes
+        self.waitingSince = waitingSince
+    }
+
+    /// This peak's spring: the same physics as the spikes, tuned per session.
+    public var spring: Spring {
+        let spread = OrbLook.peakBounceFrequencySpread * sin(phase * 3.7)
+        return Spring(
+            frequency: Double(OrbLook.peakBounceFrequency * (1 + spread)),
+            damping: Double(OrbLook.peakBounceDamping))
+    }
+
+    /// Every kick still ringing at `time` (seconds since the reference date):
+    /// one per recent question, plus the twitch kicks while waiting.
+    public func kicks(at time: Double) -> [Kick] {
+        let since = time - spring.ringDownTime
+        var kicks = questionTimes.filter { $0 >= since && $0 <= time }
+            .map { Kick(time: $0, strength: Double(OrbLook.peakQuestionKick)) }
+        if liveState == .waiting, let start = waitingSince {
+            let twitch = KickSchedule(
+                interval: OrbLook.peakWaitKickInterval, irregularity: OrbLook.peakWaitKickIrregularity,
+                strength: Double(OrbLook.peakWaitKickStrength), seed: UInt64(phase * 1_000_000))
+            kicks += twitch.kicks(from: max(start, since), to: time)
+        }
+        return kicks
     }
 }
 
@@ -78,9 +113,13 @@ public enum OrbMarks {
             guard visible >= OrbLook.markFadeThreshold || session.liveState != .done else { return nil }
             let anchor = SIMD3<Float>(Float(session.anchor.x), Float(session.anchor.y), Float(session.anchor.z))
             let phase = Float(Double(StableHash.fnv1a64(session.id) % 1_000_000) / 1_000_000 * 2 * .pi)
+            let waiting = session.liveState == .waiting ? session.waitingSince : nil
             return Mark(
                 anchor: simd_normalize(anchor), peakHeight: peak, valleyDepth: valley,
-                liveState: session.liveState, phase: phase)
+                liveState: session.liveState, phase: phase,
+                // Older questions have long since rung down.
+                questionTimes: session.questionTimes.suffix(4).map(\.timeIntervalSinceReferenceDate),
+                waitingSince: waiting?.timeIntervalSinceReferenceDate)
         }
     }
 }
@@ -88,29 +127,24 @@ public enum OrbMarks {
 // MARK: - Per-frame motion
 
 extension Mark {
-    /// The three entries the vertex shader reads for this mark at `time`:
-    /// - anchor (xyz) and peak height with any twitch (w);
+    /// The three entries the vertex shader reads for this mark at `time`
+    /// (seconds since the reference date, the clock its kicks are on):
+    /// - anchor (xyz) and peak height with its bounce (w);
     /// - peak tip direction (xyz) and valley depth (w);
     /// - valley ripple height, ripple phase, how strongly the mark clears
     ///   spikes, unused.
     func shaderData(at time: Double) -> [SIMD4<Float>] {
-        var height = peakHeight
-        var tip = anchor
-
-        if liveState == .waiting {
-            // Quick, irregular jitter that comes and goes in bursts.
-            let s = time * Double(OrbLook.peakTwitchSpeed) + Double(phase)
-            let jitter = Float((sin(s) + 0.7 * sin(s * 2.31 + 1.3) + 0.5 * sin(s * 3.77 + 2.1)) / 2.2)
-            let sideways = Float((sin(s * 1.63 + 0.4) + 0.6 * sin(s * 2.89 + 2.7)) / 1.6)
-            let burstAngle = time * Double(OrbLook.peakTwitchBurstRate) + Double(phase) * 2
-            let burst = Float(max(0, sin(burstAngle)))
-            let gate = 0.25 + 0.75 * burst * burst
-            height *= 1 + OrbLook.peakTwitchHeight * jitter * gate
-            let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
-            let a = simd_normalize(simd_cross(anchor, helper))
-            let b = simd_cross(anchor, a)
-            tip = simd_normalize(anchor + (a * jitter + b * sideways) * OrbLook.peakTwitchLean * gate)
-        }
+        // A new question kicks the peak up and it rings down; a waiting peak
+        // keeps getting small kicks (its twitch); a done one settles still.
+        let bounce = Float(spring.displacement(
+            at: time, kicks: kicks(at: time), limit: Double(OrbLook.peakBounceLimit)))
+        let height = peakHeight * (1 + bounce)
+        // The tip jerks sideways with the bounce, in a direction fixed per session.
+        let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
+        let a = simd_normalize(simd_cross(anchor, helper))
+        let b = simd_cross(anchor, a)
+        let side = a * cos(phase) + b * sin(phase)
+        let tip = simd_normalize(anchor + side * OrbLook.peakTwitchLean * bounce / OrbLook.peakBounceLimit)
 
         var ripple: Float = 0
         var ripplePhase: Float = 0

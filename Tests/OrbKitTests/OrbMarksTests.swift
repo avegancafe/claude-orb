@@ -96,20 +96,42 @@ struct OrbMarksTests {
 
     // MARK: Motion
 
-    static func mark(_ state: LiveState) -> Mark {
-        Mark(anchor: [0, 0, 1], peakHeight: 0.3, valleyDepth: 0.1, liveState: state, phase: 1.2)
+    static func mark(_ state: LiveState, questions: [Double] = [], waitingSince: Double? = nil) -> Mark {
+        Mark(
+            anchor: [0, 0, 1], peakHeight: 0.3, valleyDepth: 0.1, liveState: state, phase: 1.2,
+            questionTimes: questions, waitingSince: waitingSince)
     }
 
-    @Test func aWaitingPeakTwitches() {
-        let frames = stride(from: 0.0, to: 3.0, by: 1.0 / 30).map { Self.mark(.waiting).shaderData(at: $0) }
-        let heights = frames.map { $0[0].w }
-        let tips = frames.map { SIMD3<Float>($0[1].x, $0[1].y, $0[1].z) }
-        #expect(heights.max()! - heights.min()! > 0.3 * OrbLook.peakTwitchHeight * 0.3)
-        #expect(tips.contains { simd_dot($0, [0, 0, 1]) < cos(OrbLook.peakTwitchLean * 0.2) })
-        // Small: never more than the twitch allows.
-        for h in heights { #expect(abs(h - 0.3) <= 0.3 * OrbLook.peakTwitchHeight + 1e-5) }
+    @Test func aNewQuestionKicksThePeakAndItRingsDown() {
+        let mark = Self.mark(.done, questions: [100])
+        #expect(mark.shaderData(at: 99)[0].w == 0.3)
+        let after = stride(from: 100.0, to: 102, by: 1.0 / 30).map { mark.shaderData(at: $0)[0].w }
+        // It springs up past its height, then back below it...
+        #expect(after.max()! > 0.3 * 1.15)
+        #expect(after.min()! < 0.3)
+        // ...within its limit, and settles still once it has rung down.
+        for h in after { #expect(abs(h - 0.3) <= 0.3 * OrbLook.peakBounceLimit + 1e-5) }
+        let settled = 100 + mark.spring.ringDownTime + 0.1
+        #expect(mark.shaderData(at: settled) == mark.shaderData(at: settled + 5))
+    }
+
+    @Test func aWaitingPeakKeepsTwitching() {
+        let mark = Self.mark(.waiting, questions: [0], waitingSince: 0)
+        // Long after the question has rung down, it's still moving.
+        let late = stride(from: 60.0, to: 63, by: 1.0 / 30).map { mark.shaderData(at: $0) }
+        let heights = late.map { $0[0].w }
+        let tips = late.map { SIMD3<Float>($0[1].x, $0[1].y, $0[1].z) }
+        #expect(heights.max()! - heights.min()! > 0.3 * 0.05)
+        #expect(tips.contains { simd_dot($0, [0, 0, 1]) < cos(OrbLook.peakTwitchLean * 0.05) })
+        for h in heights { #expect(abs(h - 0.3) <= 0.3 * OrbLook.peakBounceLimit + 1e-5) }
         // No ripple: that's for working.
-        #expect(frames.allSatisfy { $0[2].x == 0 })
+        #expect(late.allSatisfy { $0[2].x == 0 })
+    }
+
+    @Test func peaksBounceOutOfStep() {
+        let a = Self.mark(.done, questions: [10]), b = Mark(
+            anchor: [0, 0, 1], peakHeight: 0.3, valleyDepth: 0.1, liveState: .done, phase: 2.9, questionTimes: [10])
+        #expect(a.spring != b.spring)
     }
 
     @Test func aWorkingValleyRipples() {
@@ -124,6 +146,20 @@ struct OrbMarksTests {
         let a = Self.mark(.done).shaderData(at: 0), b = Self.mark(.done).shaderData(at: 4.2)
         #expect(a == b)
         #expect(a[2].x == 0)
+    }
+
+    @Test func sessionsHandTheirQuestionsAndWaitToTheirMark() throws {
+        var s = Self.session("w", state: .waiting)
+        s.questionTimes = (0..<10).reversed().map { Self.now.addingTimeInterval(Double(-$0) * 30) }  // oldest first, as asked
+        s.waitingSince = Self.now.addingTimeInterval(-5)
+        let mark = try #require(OrbMarks.marks(from: [s], now: Self.now).first)
+        #expect(mark.questionTimes.count == 4)
+        #expect(mark.questionTimes.max() == Self.now.timeIntervalSinceReferenceDate)
+        #expect(mark.waitingSince == Self.now.addingTimeInterval(-5).timeIntervalSinceReferenceDate)
+        // Done sessions don't twitch, even with a stale waitingSince.
+        s.liveState = .done
+        let done = try #require(OrbMarks.marks(from: [s], now: Self.now).first)
+        #expect(done.waitingSince == nil)
     }
 
     @Test func markDataFitsInSetVertexBytes() {
