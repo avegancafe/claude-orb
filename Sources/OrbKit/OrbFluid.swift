@@ -123,13 +123,17 @@ public final class OrbFluid {
             speed[i] = 0
         }
         towers = [:]
+        lingering = []
         for mark in marks {
             towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time))
         }
         self.time = time
     }
 
-    /// New marks get a tower rising from the surface; gone ones are dropped.
+    /// New marks get a tower rising from the surface. A tower whose mark
+    /// has gone (a short session's done mark leaves too small a valley to
+    /// be drawn) loses its magnet but lingers, snapping back, until it has
+    /// settled; then it's dropped.
     private func sync(_ marks: [Mark], at time: Double) {
         var seen = Set<String>()
         for mark in marks {
@@ -140,7 +144,25 @@ public final class OrbFluid {
                 towers[mark.sessionID] = makeTower(mark, at: time, height: 0)
             }
         }
-        for id in towers.keys where !seen.contains(id) { towers[id] = nil }
+        lingering = []
+        for id in towers.keys where !seen.contains(id) {
+            let tower = towers[id]!
+            if abs(tower.height) > 1e-3 || abs(tower.speed) > 1e-3 {
+                towers[id]!.mark.liveState = .done
+                lingering.insert(id)
+            } else {
+                towers[id] = nil
+            }
+        }
+    }
+
+    /// Towers whose marks are gone, still snapping back.
+    private var lingering: Set<String> = []
+
+    /// Marks for the towers still snapping back after their own marks went,
+    /// magnet off, for the renderer to draw until they settle.
+    public var lingeringMarks: [Mark] {
+        lingering.sorted().compactMap { towers[$0]?.mark }
     }
 
     private func makeTower(_ mark: Mark, at time: Double, height: Float) -> Tower {
