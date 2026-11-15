@@ -35,7 +35,10 @@ struct Uniforms {
     // Sea urchin (3): A x paper lift, y dot cell (of the view height), z screen
     //   angle, w grain; B x caustic strength, y scale, z speed, w sharpness;
     //   C x wrap, y fog, z depth darkening, w specular; D xy misregistration,
-    //   z ink gamma, w key line; E x smallest dot cell (pixels).
+    //   z ink gamma, w key line; E x smallest dot cell (pixels), y light level,
+    //   z bubble count, w bubble ring (share of radius). Fragment buffer 2
+    //   holds the bubbles: centre (xy, view heights from the top left) and
+    //   radius (z).
     float4 style;
     float4 styleA;
     float4 styleB;
@@ -325,13 +328,14 @@ static float caustics(float2 uv, constant Uniforms &U) {
 // paper that is the ink lifted towards white. A solid key line rings the
 // silhouette, and the ink sits a touch off register, leaving bare paper
 // down one side of it.
-static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms &U) {
+static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms &U,
+                          constant float4 *bubbles) {
     float3 l = normalize(U.lightDir.xyz);
     float3 h = normalize(l + float3(0.0, 0.0, 1.0));
     float facing = saturate(n.z);
     float ambient = U.material.z;
     float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
-    float light = ambient + (1.0 - ambient) * wrap;
+    float light = (ambient + (1.0 - ambient) * wrap) * U.styleE.y;
     light *= 1.0 - U.styleC.z * saturate(-n.y);
     float2 uv = pixel / max(U.style.y, 1.0);  // view units: 1 across the height
     light += U.styleB.x * caustics(uv, U) * saturate(0.4 + 0.6 * n.y);
@@ -360,7 +364,23 @@ static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms
     ink = max(ink, key) * (1.0 - bare);
 
     float3 paper = mix(base, float3(1.0), U.styleA.x);
-    return mix(paper, base, ink);
+    float3 colour = mix(paper, base, ink);
+
+    // Bubbles: paper discs in an ink ring, with a bare highlight. Drawn on
+    // the body only, so each pops as it rises past the silhouette.
+    uint count = uint(U.styleE.z);
+    for (uint i = 0; i < count; i++) {
+        float4 b = bubbles[i];
+        float d = length(uv - b.xy) / b.z;
+        if (d > 1.2) { continue; }
+        float aa = max(fwidth(d), 1e-4);
+        float disc = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, d);
+        float ring = smoothstep(1.0 - U.styleE.w - aa, 1.0 - U.styleE.w + aa, d);
+        float shine = 1.0 - smoothstep(0.22 - aa, 0.22 + aa, length(uv - b.xy + b.z * float2(0.35, 0.35)) / b.z);
+        float3 bubble = mix(paper, base, ring * (1.0 - shine));
+        colour = mix(colour, bubble, disc);
+    }
+    return colour;
 }
 
 // Smooth, semi-matte shading: soft wrapped diffuse plus a sky/ground ambient
@@ -383,11 +403,11 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 
 // The theme's shading model. A new model is a new function and a new case here
 // (and in `ShadingModel` on the Swift side).
-static float3 shade(VertexOut in, float3 base, constant Uniforms &U) {
+static float3 shade(VertexOut in, float3 base, constant Uniforms &U, constant float4 *bubbles) {
     switch (int(U.shading.x)) {
         case 1: return celShade(normalize(in.normal), base, U);
         case 2: return shadeJelly(normalize(in.normal), base, U);
-        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, U);
+        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, U, bubbles);
         default: return smoothShade(normalize(in.normal), base, U);
     }
 }
@@ -416,9 +436,10 @@ struct SolidOut {
     float depth [[color(1)]];
 };
 
-fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                               constant float4 *bubbles [[buffer(2)]]) {
     // Premultiplied alpha; the orb itself is fully opaque.
-    return { float4(shade(in, U.color.rgb, U), 1.0), in.position.z };
+    return { float4(shade(in, U.color.rgb, U, bubbles), 1.0), in.position.z };
 }
 
 fragment SolidOut pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
@@ -448,8 +469,9 @@ fragment float4 line_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[
 // Without framebuffer reads the hull can't tell the silhouette from the
 // interior: the outer outline also inks every fold it pokes through, and
 // there's no separate interior-line pass.
-fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
-    return float4(shade(in, U.color.rgb, U), 1.0);
+fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                             constant float4 *bubbles [[buffer(2)]]) {
+    return float4(shade(in, U.color.rgb, U, bubbles), 1.0);
 }
 
 fragment float4 pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {

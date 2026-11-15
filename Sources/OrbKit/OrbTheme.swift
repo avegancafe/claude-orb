@@ -62,9 +62,15 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var fog: Float
         public var depthDarkening: Float
         public var specularStrength: Float
+        /// The light's level before the caustics are added.
+        public var lightLevel: Float
         public var inkGamma: Float
         public var keyLine: Float
         public var misregistration: SIMD2<Float>
+        /// Bubbles rising from working towers' feet.
+        public var bubbles: Bubbles
+        /// The bubble's ink ring, as a share of its radius.
+        public var bubbleRing: Float
     }
 
     public struct Smooth: Equatable, Sendable {
@@ -149,6 +155,8 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public var stepRate: Double?
     /// How often the view ticks.
     public var framesPerSecond: Int
+    /// How wide towers are, as a multiple of `OrbLook.towerWidth`.
+    public var towerWidthScale: Float = 1
 
     /// The ink outline's thickness at its widest, 0 for a theme without one.
     public var outlineWidth: Float {
@@ -217,9 +225,17 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             causticStrength: OrbLook.urchinCausticStrength, causticScale: OrbLook.urchinCausticScale,
             causticSpeed: OrbLook.urchinCausticSpeed, causticSharpness: OrbLook.urchinCausticSharpness,
             wrap: OrbLook.urchinWrap, fog: OrbLook.urchinFog, depthDarkening: OrbLook.urchinDepthDarkening,
-            specularStrength: OrbLook.urchinSpecularStrength, inkGamma: OrbLook.urchinInkGamma,
-            keyLine: OrbLook.urchinKeyLine, misregistration: OrbLook.urchinMisregistration)),
-        motion: .urchin, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+            specularStrength: OrbLook.urchinSpecularStrength, lightLevel: OrbLook.urchinLightLevel, inkGamma: OrbLook.urchinInkGamma,
+            keyLine: OrbLook.urchinKeyLine, misregistration: OrbLook.urchinMisregistration,
+            bubbles: Bubbles(
+                interval: OrbLook.urchinBubbleInterval, irregularity: OrbLook.urchinBubbleIrregularity,
+                lifetime: OrbLook.urchinBubbleLifetime, terminalSpeed: OrbLook.urchinBubbleSpeed,
+                dragTime: OrbLook.urchinBubbleDragTime, wobble: OrbLook.urchinBubbleWobble,
+                wobbleRate: OrbLook.urchinBubbleWobbleRate, radius: OrbLook.urchinBubbleRadius,
+                growth: OrbLook.urchinBubbleGrowth, minFacing: OrbLook.urchinBubbleMinFacing),
+            bubbleRing: OrbLook.urchinBubbleRing)),
+        motion: .urchin, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond,
+        towerWidthScale: OrbLook.urchinSpineWidthScale)
 
     /// Every theme, in menu order.
     public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy, .jelly, .urchin]

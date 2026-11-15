@@ -298,7 +298,12 @@ public final class OrbRenderer {
         encoder.setDepthClipMode(.clamp)
         encoder.setVertexBuffer(surfaceBuffer, offset: 0, index: 6)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
+        var bubbleData = bubbleShaderData(marks: drawnMarks, time: wallTime ?? time, uniforms: uniforms, aspect: aspect)
+        uniforms.styleE.z = Float(bubbleData.count)
+        if bubbleData.isEmpty { bubbleData = [.zero] }
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
+        encoder.setFragmentBytes(
+            &bubbleData, length: bubbleData.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
@@ -342,6 +347,14 @@ public final class OrbRenderer {
                 indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
         }
         encoder.endEncoding()
+    }
+
+    /// Sea urchin's bubbles for this frame, as the shader reads them (none
+    /// for other themes).
+    func bubbleShaderData(marks: [Mark], time: Double, uniforms: OrbUniforms, aspect: Float) -> [SIMD4<Float>] {
+        guard case .urchin(let urchin) = theme.shading else { return [] }
+        return Bubbles.shaderData(urchin.bubbles.bubbles(
+            marks: marks, at: time, model: uniforms.model, projection: uniforms.projection, aspect: aspect))
     }
 
     /// The size of the pass's target, in pixels.
@@ -421,7 +434,7 @@ public final class OrbRenderer {
         return OrbUniforms(
             model: model,
             projection: projection,
-            tower: [OrbLook.towerWidth, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
+            tower: [OrbLook.towerWidth * theme.towerWidthScale, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
             // The hover ripple is kept out to here round a mark.
             marks: [Float(markCount), cos(min(reach, .pi)), max(OrbLook.towerWidth * 1.5, OrbLook.valleyWidth * 1.8), 0],
             pin: SIMD4<Float>(OrbLook.pinColor, 0),
@@ -478,7 +491,7 @@ extension OrbUniforms {
             u.styleB = [r.causticStrength, r.causticScale, r.causticSpeed, r.causticSharpness]
             u.styleC = [r.wrap, r.fog, r.depthDarkening, r.specularStrength]
             u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
-            u.styleE = [r.minDotPixels, 0, 0, 0]
+            u.styleE = [r.minDotPixels, r.lightLevel, 0, r.bubbleRing]
         }
         return u
     }
