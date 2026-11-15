@@ -66,12 +66,15 @@ public enum OrbLook {
     /// Wrap lighting: how far light bleeds round past the terminator, as
     /// light does through jelly.
     public static let jellyWrap: Float = 0.6
-    /// Inner glow at thin, grazing parts, where light passes through.
-    public static let jellyGlowStrength: Float = 0.75
+    /// Glow at thin, grazing edges, where light passes through.
+    public static let jellyGlowStrength: Float = 0.35
     /// The glow's falloff from the edge: higher keeps it nearer the edge.
     public static let jellyGlowPower: Float = 1.8
-    /// How much the thick core facing the viewer darkens (absorbs light).
-    public static let jellyCoreDarkening: Float = 0.32
+    /// The bright inner core: light scattered inside the gummy glows most
+    /// where it is deepest, facing the viewer.
+    public static let jellyCoreGlow: Float = 0.32
+    /// The core's falloff: higher keeps the bright core smaller.
+    public static let jellyCorePower: Float = 7
     /// Share of the light from the ambient fill.
     public static let jellyAmbient: Float = 0.4
     /// The sticker highlight: a flat, near-white bean where the surface faces
@@ -99,6 +102,18 @@ public enum OrbLook {
     public static let jellyBoilRate: Float = 6
     /// The boil's share of the breath, 0...1 (the rest is the smooth swell).
     public static let jellyBoilShare: Float = 0.45
+    /// The breath swells with the jiggle: at rest the outline breathes this
+    /// share of `jellyOutlineBreath`, and all of it once a tower moves at
+    /// `jellyJiggleFullSpeed` (core radii per second) or faster.
+    public static let jellyRestBreath: Float = 0.35
+    public static let jellyJiggleFullSpeed: Float = 0.6
+    /// Sugar sparkle: a few tiny glints across the body, re-drawn on the
+    /// boil's steps. Share of cells with a glint...
+    public static let jellySparkleDensity: Float = 0.05
+    /// ...cell size (view heights)...
+    public static let jellySparkleCell: Float = 0.02
+    /// ...and how far a glint is lifted towards white.
+    public static let jellySparkleLift: Float = 0.7
     /// Physics: a slower, springier magnet than Ferrofluid's (ω, radians per
     /// second; ζ), so a tower rising or snapping back jiggles for a while.
     public static let jellyMagnetFrequency: Float = 4.5
@@ -120,6 +135,9 @@ public enum OrbLook {
     public static let urchinColor = SIMD3<Float>(84, 33, 140) / 255
     /// The paper: the ink lifted this far towards white. Opaque.
     public static let urchinPaperLift: Float = 0.8
+    /// Paper grain: the lift wanders by up to this much either way, a fibrous
+    /// tooth under the ink.
+    public static let urchinPaperGrain: Float = 0.05
     /// Halftone cell size, as a fraction of the view's height.
     public static let urchinDotCell: Float = 0.018
     /// ...but never smaller than this many pixels, so the dots stay crisp

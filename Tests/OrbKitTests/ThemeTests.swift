@@ -94,18 +94,19 @@ struct ThemeTests {
 
     /// One frame at a fixed pose (animation and spin clocks held), with the
     /// wall clock, which only the stylized shimmer reads, at `wall`.
-    static func frame(_ theme: OrbTheme, wall: Double) throws -> [UInt8] {
+    static func frame(_ theme: OrbTheme, wall: Double, size: Int = 256) throws -> [UInt8] {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
         return OffscreenRenderTests.flatten(
-            try OffscreenRenderTests.pixels(renderer: renderer, size: 256, time: 2, wallTime: wall, spinTime: 2))
+            try OffscreenRenderTests.pixels(renderer: renderer, size: size, time: 2, wallTime: wall, spinTime: 2))
     }
 
     @Test(arguments: [OrbTheme.jelly, .urchin])
     func theShimmerMovesWithTheShapeHeldStill(theme: OrbTheme) throws {
         // Jelly's breathing outline and Sea urchin's caustics change pixels
-        // over time even with the surface and spin frozen.
-        let a = try Self.frame(theme, wall: 100), b = try Self.frame(theme, wall: 101.3)
+        // over time even with the surface and spin frozen. (512 px: Jelly's
+        // sugar glints are under a pixel at smaller sizes.)
+        let a = try Self.frame(theme, wall: 100, size: 512), b = try Self.frame(theme, wall: 101.3, size: 512)
         let changed = zip(a, b).filter { $0 != $1 }.count
         #expect(changed > 200, "\(theme.name): only \(changed) bytes changed")
     }
@@ -176,5 +177,22 @@ struct ThemeTests {
         let switched = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm), switchTo: theme)
         let fresh = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme), switchTo: nil)
         #expect(switched == fresh)
+    }
+
+    @Test func jellysOutlineBreathesHarderWhileItsTowersJiggle() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .jelly)
+        guard case .jelly(let jelly) = OrbTheme.jelly.shading else { Issue.record("not a jelly"); return }
+        #expect(renderer.breathShare(marks: []) == jelly.restBreath)
+        // A magnet appears: its tower shoots up, and the breath swells.
+        let mark = Mark(anchor: [0, 0, 1], pull: 0.5, valley: 0.05, liveState: .working, phase: 1, sessionID: "j")
+        _ = try OffscreenRenderTests.pixels(renderer: renderer, size: 32, time: 0)  // the fluid starts flat
+        renderer.marks = [mark]
+        _ = try OffscreenRenderTests.pixels(renderer: renderer, size: 32, time: 0.15)
+        let rising = renderer.breathShare(marks: [mark])
+        #expect(rising > jelly.restBreath && rising <= 1, "breath share \(rising) while rising")
+        // Other themes have no breath at all.
+        renderer.theme = .urchin
+        #expect(renderer.breathShare(marks: [mark]) == 0)
     }
 }

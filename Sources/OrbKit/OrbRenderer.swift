@@ -27,6 +27,7 @@ struct OrbUniforms {
     var styleC: SIMD4<Float>
     var styleD: SIMD4<Float>
     var styleE: SIMD4<Float>
+    var styleF: SIMD4<Float>
 }
 
 /// The shading models the fragment shader knows; must match `shade` there.
@@ -236,6 +237,7 @@ public final class OrbRenderer {
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime,
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass))
+        uniforms.style.w = breathShare(marks: drawnMarks)
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {
@@ -349,6 +351,16 @@ public final class OrbRenderer {
         encoder.endEncoding()
     }
 
+    /// How much of Jelly's outline breath is in play, 0...1: `restBreath`
+    /// while its towers are still, rising to all of it as its fastest tower
+    /// reaches `jiggleFullSpeed`. The outline breathes with the jiggle.
+    func breathShare(marks: [Mark]) -> Float {
+        guard case .jelly(let jelly) = theme.shading else { return 0 }
+        let fastest = marks.map { abs(fluid.towerSpeed($0.sessionID)) }.max() ?? 0
+        let jiggle = jelly.jiggleFullSpeed > 0 ? min(fastest / jelly.jiggleFullSpeed, 1) : 1
+        return jelly.restBreath + (1 - jelly.restBreath) * jiggle
+    }
+
     /// Sea urchin's bubbles for this frame, as the shader reads them (none
     /// for other themes).
     func bubbleShaderData(marks: [Mark], time: Double, uniforms: OrbUniforms, aspect: Float) -> [SIMD4<Float>] {
@@ -448,7 +460,7 @@ public final class OrbRenderer {
             // The stylized models' shimmer (Jelly's breath, Sea urchin's
             // caustics) runs on the wall clock, kept small for float precision.
             style: [Float((styleTime ?? time).truncatingRemainder(dividingBy: 3600)), viewport.y, viewport.x, 0],
-            styleA: .zero, styleB: .zero, styleC: .zero, styleD: .zero, styleE: .zero
+            styleA: .zero, styleB: .zero, styleC: .zero, styleD: .zero, styleE: .zero, styleF: .zero
         ).with(shading: theme.shading)
     }
 
@@ -482,9 +494,10 @@ extension OrbUniforms {
             u.outline = [j.outlineWidth, j.pinOutlineWidth, 0, u.outline.w]
             u.styleA = SIMD4(j.bandThresholds, j.bandSoftness)
             u.styleB = j.bandTones
-            u.styleC = [j.wrap, j.glowStrength, j.glowPower, j.coreDarkening]
+            u.styleC = [j.wrap, j.glowStrength, j.glowPower, j.coreGlow]
             u.styleD = [j.glowLift, j.stickerSize, j.stickerElongation, j.stickerLift]
             u.styleE = [j.outlineBreath, j.breathRate, j.boilRate, j.boilShare]
+            u.styleF = [j.sparkleDensity, j.sparkleCell, j.sparkleLift, j.corePower]
         case .urchin(let r):
             u.shading = [ShadingModel.urchin.rawValue, 0, 0, 0]
             u.styleA = [r.paperLift, r.dotCell, r.screenAngle, r.grain]
@@ -492,6 +505,7 @@ extension OrbUniforms {
             u.styleC = [r.wrap, r.fog, r.depthDarkening, r.specularStrength]
             u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
             u.styleE = [r.minDotPixels, r.lightLevel, 0, r.bubbleRing]
+            u.styleF = [r.paperGrain, 0, 0, 0]
         }
         return u
     }
