@@ -44,6 +44,11 @@ scripts/bundle.sh; and open .build/ClaudeOrb.app   # or as a detached menu bar a
   - **Rotation:** at 5 MB (`CLAUDE_ORB_EVENT_FILE_MAX_BYTES` overrides it, for tests), the file is renamed to `events.1.jsonl`, replacing the old one, under a lock file (`events.jsonl.lock`).
   - The app's `EventTail` replays `events.1.jsonl` then `events.jsonl` on launch, then follows the file across renames and truncation. `CLAUDE_ORB_EVENT_FILE` overrides the path for both sides; keep the default in step between `orb-hook` and `EventFile.swift`. Plugin names can't start with `claude-` (reserved), hence `orb-hook`. `claude plugin validate .` checks the manifests.
 - **Events become sessions in `SessionStore`** (`Sources/OrbKit/SessionStore.swift`): each session gets an anchor (`Anchor.swift`: seeded value noise, FNV-1a of the session id, at least 25° from other anchors), a live state, a question count and work seconds. The rules are marked `// PROVISIONAL: "How do sessions shape the terrain?"` until that decision lands. The app's `EventLogger` feeds it and logs live-state changes; nothing renders yet.
+- **The history file keeps sessions past the event file's rotation**: `~/Library/Application Support/ClaudeOrb/history.json` (`CLAUDE_ORB_HISTORY_FILE` overrides it). `OrbHistory.swift` defines the format and `HistoryFile.swift` the file handling; the format is marked `// PROVISIONAL: "What's in the history file?"`.
+  - **At launch**, the app loads the history, seeds `SessionStore(history:)`, then replays the event file on top. Each history session carries `lastEventNanos`; replayed events at or before it are skipped, so a replay changes nothing.
+  - **Saving** is atomic and private (0600), 2 s after a change and on quit.
+  - **A file the app can't use:** an unreadable one is moved to `history.corrupt-<UTC timestamp>.json` and the app starts fresh. A file with a newer `version` is left alone and not saved over.
+  - **Import** merges by session id: the union of both, and for a duplicate id the later `lastEventAt` wins.
 - **Trying the hooks without installing them:** run a session with the plugin loaded for that session only, pointed at a scratch event file:
 
   ```fish

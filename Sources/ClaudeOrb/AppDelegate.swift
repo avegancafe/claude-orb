@@ -92,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
+        menu.addItem(item("Export History…", #selector(exportHistory)))
+        menu.addItem(item("Import History…", #selector(importHistory)))
+        menu.addItem(.separator())
+
         menu.addItem(item("Quit Claude Orb", #selector(quit), key: "q"))
     }
 
@@ -131,5 +135,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        eventLogger.saveHistoryNow()
+    }
+
+    // MARK: History export and import
+
+    @objc private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.title = "Export History"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = Self.exportFileName(for: Date())
+        panel.canCreateDirectories = true
+        // An accessory app has to come forward, or the panel opens behind
+        // whatever Kyle is working in.
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try eventLogger.exportHistory(to: url)
+        } catch {
+            showAlert("Couldn't export the history", error.localizedDescription)
+        }
+    }
+
+    @objc private func importHistory() {
+        let panel = NSOpenPanel()
+        panel.title = "Import History"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let summary = try eventLogger.importHistory(from: url)
+            showAlert(
+                "History imported",
+                "\(summary.added) new sessions, \(summary.replaced) updated. "
+                    + "\(summary.kept) were already newer here."
+                    + (summary.skipped > 0 ? " \(summary.skipped) couldn't be read and were skipped." : ""))
+        } catch HistoryError.newerVersion(let version) {
+            showAlert(
+                "This history is from a newer Claude Orb",
+                "It uses history format \(version); this version reads up to \(OrbHistory.currentVersion). "
+                    + "Update Claude Orb to import it.")
+        } catch {
+            showAlert("Couldn't import the history", "\(url.lastPathComponent) isn't a Claude Orb history file.")
+        }
+    }
+
+    /// `ClaudeOrb-history-2026-11-14.json`, in the local calendar.
+    static func exportFileName(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return "ClaudeOrb-history-\(formatter.string(from: date)).json"
+    }
+
+    private func showAlert(_ title: String, _ message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        NSApp.activate()
+        alert.runModal()
     }
 }

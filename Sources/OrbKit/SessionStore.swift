@@ -21,6 +21,12 @@ public struct SessionStore: Equatable, Sendable {
 
     public private(set) var sessions: [String: OrbSession] = [:]
     private var seen: Set<EventKey> = []
+    /// For sessions that came from the history file: the latest event time
+    /// already counted in them. Replayed events at or before it are skipped,
+    /// so loading history and then replaying the event file changes nothing.
+    /// Only history sessions get one: live events from parallel subagent
+    /// hooks can land in the file slightly out of time order.
+    private var historyWatermarks: [String: UInt64] = [:]
 
     public init() {}
 
@@ -52,6 +58,7 @@ public struct SessionStore: Equatable, Sendable {
     /// Applies one event and returns the live-state changes it caused.
     @discardableResult
     public mutating func apply(_ event: OrbEvent) -> [LiveStateChange] {
+        if let watermark = historyWatermarks[event.sessionID], event.time <= watermark { return [] }
         guard seen.insert(EventKey(time: event.time, name: event.name, sessionID: event.sessionID)).inserted
         else { return [] }
 
@@ -73,6 +80,7 @@ public struct SessionStore: Equatable, Sendable {
         var session = sessions[event.sessionID]!
         let before = session.liveState
         session.lastEventAt = max(session.lastEventAt, time)
+        session.lastEventNanos = max(session.lastEventNanos, event.time)
         if event.parentPID != 0 { session.parentPID = event.parentPID }
         if let cwd = event.cwd { session.cwd = cwd }
         session.workSeconds += Self.work(of: event)
@@ -160,6 +168,70 @@ public struct SessionStore: Equatable, Sendable {
         session.liveState = .done
         sessions[id] = session
         return LiveStateChange(sessionID: id, from: .working, to: .done, at: at)
+    }
+}
+
+// MARK: - History
+
+/// What an import changed.
+public struct HistoryMergeSummary: Equatable, Sendable {
+    /// Sessions that weren't here before.
+    public var added = 0
+    /// Sessions here that the imported copy replaced, because it was newer.
+    public var replaced = 0
+    /// Sessions in the import that lost to the copy here.
+    public var kept = 0
+    /// Records that couldn't be used (no id, or a broken anchor).
+    public var skipped = 0
+
+    public init(added: Int = 0, replaced: Int = 0, kept: Int = 0, skipped: Int = 0) {
+        self.added = added
+        self.replaced = replaced
+        self.kept = kept
+        self.skipped = skipped
+    }
+}
+
+extension SessionStore {
+    /// A store seeded from a loaded history. Sessions come back done, with
+    /// their anchors fixed, and replaying events they already count changes
+    /// nothing.
+    public init(history: OrbHistory) {
+        self.init()
+        merge(history)
+    }
+
+    /// Everything worth keeping, for the history file or an export.
+    public func history(exportedAt: Date) -> OrbHistory {
+        OrbHistory(
+            exportedAt: exportedAt,
+            sessions: sessions.values.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }.map(SessionRecord.init))
+    }
+
+    /// Merges a history in by session id: the union of both, and for an id in
+    /// both, the copy whose `lastEventAt` is later (a tie keeps the copy here).
+    // PROVISIONAL: "What's in the history file?"
+    @discardableResult
+    public mutating func merge(_ history: OrbHistory) -> HistoryMergeSummary {
+        var summary = HistoryMergeSummary()
+        for record in history.sessions {
+            guard let incoming = record.session else {
+                summary.skipped += 1
+                continue
+            }
+            if let existing = sessions[incoming.id] {
+                guard incoming.lastEventAt > existing.lastEventAt else {
+                    summary.kept += 1
+                    continue
+                }
+                summary.replaced += 1
+            } else {
+                summary.added += 1
+            }
+            sessions[incoming.id] = incoming
+            historyWatermarks[incoming.id] = incoming.lastEventNanos
+        }
+        return summary
     }
 }
 
