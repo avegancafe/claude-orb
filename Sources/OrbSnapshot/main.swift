@@ -20,8 +20,10 @@
 // snapback` ends a long session 0.35 s before the frame, mid snap-back;
 // `--scenario rain` renders 0.35 s after the latest raindrop to land on the
 // side facing the viewer (so the frame's time moves to then); `--scenario
-// click` presses the middle of the ball firmly, early enough that all three
-// of its burst's rings are out (0.4 s after the last pulse).
+// click` presses the middle of the ball firmly 0.6 s before the frame (its
+// crater has thrown up its jet, and the first ring is out); `--scenario
+// rings` presses early enough that the whole ring train is out (0.4 s after
+// the last pulse).
 //
 // `--spin 20` turns the orb 20° further than its time would, with everything
 // else (the fluid, the shimmer) held at that time: two renders a few degrees
@@ -79,9 +81,10 @@ case nil: break
 case "towers": playTowers(renderer, until: time)
 case "snapback": playSnapBack(renderer, until: time)
 case "rain": frameTime = playRain(renderer, before: time)
-case "click": playClick(renderer, until: time)
+case "click": playClick(renderer, until: time, rings: false)
+case "rings": playClick(renderer, until: time, rings: true)
 default:
-    FileHandle.standardError.write("unknown scenario \(scenario!); towers, snapback, rain or click\n".data(using: .utf8)!)
+    FileHandle.standardError.write("unknown scenario \(scenario!); towers, snapback, rain, click or rings\n".data(using: .utf8)!)
     exit(2)
 }
 let spinTime = frameTime + Double(extraSpin * .pi / 180 / theme.motion.rotationSpeed)
@@ -241,10 +244,10 @@ func playRain(_ renderer: OrbRenderer, before time: Double) -> Double {
 }
 
 /// No sessions; a firm trackpad press in the middle of the ball 0.2 s before `time`.
-func playClick(_ renderer: OrbRenderer, until time: Double) {
+func playClick(_ renderer: OrbRenderer, until time: Double, rings: Bool) {
     let motion = renderer.theme.motion
-    // Long enough before the frame for the burst's last pulse to have gone in.
-    let lead = 2 * motion.clickPulseGap + 0.4
+    // Just after the jet, or long enough for the last ring to be out.
+    let lead = rings ? 2 * motion.clickPulseGap + 0.4 : 0.6
     let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - lead, rotationSpeed: motion.rotationSpeed)
     renderer.fluid.advance(to: time - lead, marks: [])
     renderer.fluid.poke(ClickRipple.Impulse(direction: middle, share: ClickRipple.share(pressure: 0.8, stage: 1)))

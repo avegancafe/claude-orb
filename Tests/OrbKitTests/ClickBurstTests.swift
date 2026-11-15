@@ -2,8 +2,9 @@ import simd
 import Testing
 @testable import OrbKit
 
-/// A click is a burst: three pulses at one spot, each sending out its own
-/// ring, far stronger than a raindrop, and safe to hammer.
+/// A click is a rock dropped in a lake: a crater, a jet springing back out of
+/// it, a train of rings, sized by the press; far stronger than a raindrop,
+/// and safe to hammer.
 struct ClickBurstTests {
     /// The theme's fluid without raindrops.
     static func dry(_ theme: OrbTheme) -> OrbFluid {
@@ -121,5 +122,66 @@ struct ClickBurstTests {
         // ...and settles once the clicking stops.
         for t in stride(from: 20.25, through: 50, by: 0.25) { fluid.advance(to: t, marks: []) }
         #expect(fluid.energy < late * 0.01)
+    }
+
+    /// The wave height at the click point, every 0.05 s for 2 s after a
+    /// press at `share`.
+    static func centreSeries(_ theme: OrbTheme, share: Float) -> [Float] {
+        let fluid = dry(theme)
+        let centre = SIMD3<Float>(0, 0, 1)
+        let middle = fluid.points.indices.filter { simd_dot(fluid.points[$0], centre) > cos(0.03) }
+        fluid.advance(to: 0, marks: [])
+        fluid.poke(ClickRipple.Impulse(direction: centre, share: share))
+        return (1...40).map { k in
+            fluid.advance(to: Double(k) * 0.05, marks: [])
+            return middle.reduce(0) { $0 + fluid.height[$1] } / Float(middle.count)
+        }
+    }
+
+    @Test(arguments: OrbTheme.all)
+    func aClickPunchesACraterThenThrowsUpAJet(theme: OrbTheme) {
+        let series = Self.centreSeries(theme, share: OrbLook.clickMouseShare)
+        let crater = series.min()!, jet = series.max()!
+        let craterAt = series.firstIndex(of: crater)!, jetAt = series.firstIndex(of: jet)!
+        // Far deeper than a raindrop's surface ever goes, then well above rest.
+        #expect(crater < -0.1, "\(theme.name): crater \(crater)")
+        #expect(jet > 0.1, "\(theme.name): jet \(jet)")
+        #expect(craterAt < jetAt, "\(theme.name): the jet should follow the crater")
+    }
+
+    @Test(arguments: OrbTheme.all)
+    func aForceClickDropsABiggerRockThanALightPress(theme: OrbTheme) {
+        let light = Self.centreSeries(theme, share: OrbLook.clickLightShare)
+        let force = Self.centreSeries(theme, share: ClickRipple.share(pressure: 1, stage: 2))
+        #expect(force.min()! < 2 * light.min()!, "\(theme.name): craters \(light.min()!) → \(force.min()!)")
+        #expect(force.max()! > 2 * light.max()!, "\(theme.name): jets \(light.max()!) → \(force.max()!)")
+        #expect(OrbFluid.rockSize(OrbLook.clickLightShare) < OrbFluid.rockSize(1))
+        #expect(OrbFluid.rockSize(1) < OrbFluid.rockSize(ClickRipple.share(pressure: 1, stage: 2)))
+    }
+
+    static func squashAmount(_ m: simd_float3x3) -> Float {
+        let d = m - matrix_identity_float3x3
+        return [d.columns.0, d.columns.1, d.columns.2].map { simd_length($0) }.max()!
+    }
+
+    @Test(arguments: OrbTheme.all)
+    func onlyJellyWobblesItsWholeBody(theme: OrbTheme) {
+        let fluid = Self.dry(theme)
+        fluid.advance(to: 0, marks: [])
+        #expect(Self.squashAmount(fluid.bodySquash()) == 0)
+        fluid.poke(ClickRipple.Impulse(direction: [0, 0, 1], share: ClickRipple.share(pressure: 1, stage: 2)))
+        var most: Float = 0
+        for k in 1...30 {
+            fluid.advance(to: Double(k) * 0.05, marks: [])
+            most = max(most, Self.squashAmount(fluid.bodySquash()))
+        }
+        if theme.motion.clickBodyWobble > 0 {
+            #expect(most > 0.02, "\(theme.name) should wobble: \(most)")
+            #expect(most <= 1.5 * OrbLook.bodyWobbleMax + 1e-4)
+            fluid.advance(to: 6, marks: [])
+            #expect(Self.squashAmount(fluid.bodySquash()) < 0.002, "and settle")
+        } else {
+            #expect(most == 0, "\(theme.name) shouldn't wobble")
+        }
     }
 }

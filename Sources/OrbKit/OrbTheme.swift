@@ -155,6 +155,10 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         /// Clicks: seconds between a burst's pulses, long enough for each to
         /// leave its own ring in this fluid. A whole number of animation steps.
         public var clickPulseGap: Double = OrbLook.clickPulseGap
+        /// Clicks: how much a rock's impact squashes the whole body, which
+        /// then wobbles back (a share of the radius per unit of the press's
+        /// share); 0 for a body that doesn't.
+        public var clickBodyWobble: Float = 0
     }
 
     /// Stable name, kept in the settings.
@@ -302,7 +306,7 @@ extension OrbTheme.Motion {
         waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness,
         // Gummy and slow to settle: a light touch goes a long way.
         raindropInterval: 5, raindropStrength: OrbLook.raindropStrength * 0.7,
-        clickStrength: OrbLook.clickStrength * 0.75)
+        clickStrength: OrbLook.clickStrength * 0.75, clickBodyWobble: OrbLook.jellyClickWobble)
 
     /// Underwater: heavy fluid drag, so towers (spines) move slowly and barely
     /// overshoot, sway in a slow current out of step, and ripples are slow
