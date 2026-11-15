@@ -37,6 +37,15 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var pinOutlineWidth: Float
         /// The ink's brightness, as a multiplier on the body colour.
         public var outlineTone: Float
+        /// How far an edge must stand in front of the surface behind it to get
+        /// an interior line, as a fraction of the core radius. Higher, fewer.
+        public var interiorLineThreshold: Float
+        /// Interior lines' thickness, as a fraction of the core radius.
+        public var interiorLineWidth: Float
+        /// Extra depth gap over which interior lines ease in.
+        public var interiorLineFade: Float
+        /// Half-width of band and highlight edges, in pixels' worth of change.
+        public var edgeSoftness: Float
 
         /// The bands the shader draws: 1...4.
         public var bandCount: Int { min(max(bandTones.count, 1), 4) }
@@ -50,6 +59,10 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var warbleAmplitude: Float
         /// How fast the warble churns.
         public var warbleSpeed: Float
+        /// How much weaker each finer warble layer is.
+        public var warbleGain: Float
+        /// Rings of bulge running up each spike, as a fraction of its width.
+        public var flankRingAmount: Float
         /// Spikes' average bounce frequency (ω), in radians per second.
         public var spikeBounceFrequency: Float
         /// Spikes' average damping ratio (ζ).
@@ -61,20 +74,20 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     }
 
     /// Stable name, kept in the settings.
-    public let id: String
+    public var id: String
     /// Name in the menu.
-    public let name: String
+    public var name: String
     /// The theme's one body colour (non-linear RGB, 0...1).
-    public let color: SIMD3<Float>
+    public var color: SIMD3<Float>
     /// Share of the lighting that comes from the ambient fill.
-    public let ambient: Float
-    public let shading: Shading
-    public let motion: Motion
+    public var ambient: Float
+    public var shading: Shading
+    public var motion: Motion
     /// Poses per second when the theme animates in held steps (12 is "on
     /// twos" at 24 fps); nil for continuous motion.
-    public let stepRate: Double?
+    public var stepRate: Double?
     /// How often the view ticks.
-    public let framesPerSecond: Int
+    public var framesPerSecond: Int
 
     /// The ink outline's thickness, 0 for a theme without one.
     public var outlineWidth: Float {
@@ -98,8 +111,10 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             bandTones: Array(OrbLook.celBandTones.prefix(OrbLook.celBandCount)),
             specularCutoff: OrbLook.celSpecularCutoff, specularTone: OrbLook.celSpecularTone,
             outlineWidth: OrbLook.outlineWidth, pinOutlineWidth: OrbLook.pinOutlineWidth,
-            outlineTone: OrbLook.outlineTone)),
-        motion: .standard, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
+            outlineTone: OrbLook.outlineTone, interiorLineThreshold: OrbLook.interiorLineThreshold,
+            interiorLineWidth: OrbLook.interiorLineWidth, interiorLineFade: OrbLook.interiorLineFade,
+            edgeSoftness: OrbLook.celEdgeSoftness)),
+        motion: .calmed, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
     /// Every theme, in menu order.
     public static let all: [OrbTheme] = [.ferrofluid, .cel]
@@ -116,9 +131,19 @@ extension OrbTheme.Motion {
     /// The fluid's motion as `OrbLook` sets it.
     public static let standard = OrbTheme.Motion(
         rotationSpeed: OrbLook.rotationSpeed, warbleAmplitude: OrbLook.warbleAmplitude,
-        warbleSpeed: OrbLook.warbleSpeed, spikeBounceFrequency: OrbLook.spikeBounceFrequency,
-        spikeBounceDamping: OrbLook.spikeBounceDamping, dropSpeed: OrbLook.dropSpeed,
-        flankRingSpeed: OrbLook.flankRingSpeed)
+        warbleSpeed: OrbLook.warbleSpeed, warbleGain: OrbLook.warbleGain, flankRingAmount: OrbLook.flankRingAmount,
+        spikeBounceFrequency: OrbLook.spikeBounceFrequency, spikeBounceDamping: OrbLook.spikeBounceDamping,
+        dropSpeed: OrbLook.dropSpeed, flankRingSpeed: OrbLook.flankRingSpeed)
+
+    /// The standard motion with its fine detail damped, for Cel: on twos,
+    /// small fast motion reads as noise.
+    public static let calmed: OrbTheme.Motion = {
+        var m = OrbTheme.Motion.standard
+        m.warbleAmplitude = OrbLook.celWarbleAmplitude
+        m.warbleGain = OrbLook.celWarbleGain
+        m.flankRingAmount = OrbLook.celFlankRingAmount
+        return m
+    }()
 }
 
 extension OrbTheme: CustomStringConvertible {
