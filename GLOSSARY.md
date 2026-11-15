@@ -29,7 +29,7 @@
 
 **Peek**: the small panel a pin opens when you click it. It shows the waiting session's name, project folder, the exact question it's asking and how long it has waited, plus a way to jump to the session. Named after the same panel in Claude Code's agent view.
 
-**Hover ripple**: the orb's surface responding to the pointer, with a ring spreading out from the cursor. It moves only the bare surface, never marks, so it can't be mistaken for a working tower's ripple. It isn't a live state.
+**Click ripple**: the orb's surface responding to a click, like a raindrop you make yourself. Rings spread out from the click point, sized by how hard you press. It moves only the bare surface, never marks, so it can't be mistaken for a working tower's ripple. It isn't a live state. Hovering does nothing.
 
 **Erosion**: the slow weathering that softens valleys over time, so the orb shows recent work and stays readable.
 
