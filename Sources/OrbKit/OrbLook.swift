@@ -44,6 +44,132 @@ public enum OrbLook {
     /// Fresnel falloff: higher keeps the rim to a thinner band at the edge.
     public static let navyRimPower: Float = 2.5
 
+    // MARK: Jelly theme (a candy/claymation gummy)
+
+    // A sour green-apple gummy: saturated, nothing like the other themes, and
+    // the red pin's complement, so a waiting pin pops off it. Every tone is
+    // the one green darkened or lifted towards white, so its hue never moves.
+
+    /// The gummy's only colour, sour green apple (#78D62E).
+    public static let jellyColor = SIMD3<Float>(120, 214, 46) / 255
+    /// Light levels where each band after the first begins, rising. The
+    /// light already holds the translucency: thin edges glow, the core is deep.
+    public static let jellyBandThresholds: [Float] = [0.42, 0.66, 0.9]
+    /// Each band as a multiplier on the colour, darkest (the thick core) first.
+    public static let jellyBandTones: [Float] = [0.5, 0.7, 0.86, 1.0]
+    /// How far the brightest band (light glowing through a thin edge) is
+    /// lifted towards white.
+    public static let jellyGlowLift: Float = 0.4
+    /// Half-width of band edges, in pixels' worth of change: posterized, but
+    /// soft like a gummy, not hard like Cel.
+    public static let jellyBandSoftness: Float = 1.6
+    /// Wrap lighting: how far light bleeds round past the terminator, as
+    /// light does through jelly.
+    public static let jellyWrap: Float = 0.6
+    /// Inner glow at thin, grazing parts, where light passes through.
+    public static let jellyGlowStrength: Float = 0.75
+    /// The glow's falloff from the edge: higher keeps it nearer the edge.
+    public static let jellyGlowPower: Float = 1.8
+    /// How much the thick core facing the viewer darkens (absorbs light).
+    public static let jellyCoreDarkening: Float = 0.5
+    /// Share of the light from the ambient fill.
+    public static let jellyAmbient: Float = 0.4
+    /// The sticker highlight: a flat, near-white bean where the surface faces
+    /// the light. Its size (half-length, in normal-space units)...
+    public static let jellyStickerSize: Float = 0.3
+    /// ...how much longer than wide it is...
+    public static let jellyStickerElongation: Float = 2.6
+    /// ...and how far towards white it is lifted.
+    public static let jellyStickerLift: Float = 0.9
+    /// The ink outline's resting thickness, as a fraction of the core radius.
+    /// At its fullest breath it matches Cel's outline, so it doesn't widen
+    /// `OrbGeometry.maxRadius` and shrink every theme.
+    public static let jellyOutlineWidth: Float = 0.0184
+    /// Ink outline thickness round a pin.
+    public static let jellyPinOutlineWidth: Float = 0.007
+    /// The ink's brightness, as a multiplier on the colour: a deep green.
+    public static let jellyOutlineTone: Float = 0.3
+    /// How far the outline's thickness breathes either way, as a fraction of
+    /// its resting width.
+    public static let jellyOutlineBreath: Float = 0.3
+    /// Breaths per second, a slow swell running round the silhouette.
+    public static let jellyBreathRate: Float = 0.35
+    /// The outline "boils" like a hand-drawn line on held steps, this many a
+    /// second, while the body itself moves smoothly.
+    public static let jellyBoilRate: Float = 6
+    /// The boil's share of the breath, 0...1 (the rest is the smooth swell).
+    public static let jellyBoilShare: Float = 0.45
+    /// Physics: a slower, springier magnet than Ferrofluid's (ω, radians per
+    /// second; ζ), so a tower rising or snapping back jiggles for a while.
+    public static let jellyMagnetFrequency: Float = 4.5
+    public static let jellyMagnetDamping: Float = 0.07
+    /// Waves: slower and much less damped (γ), and a softer pull back to
+    /// round (k), so the body sloshes and wobbles as one.
+    public static let jellyWaveSpeed: Float = 0.38
+    public static let jellyWaveDamping: Float = 0.3
+    public static let jellyWaveStiffness: Float = 1.2
+
+    // MARK: Sea urchin theme (a risograph print, underwater)
+
+    // One violet ink printed in halftone dots on paper that is the same violet
+    // lifted towards white, so the body is still one colour. The light under
+    // the dots is underwater light: caustics drifting down from the surface,
+    // a haze that lifts the far edges, a dimmer underside.
+
+    /// The ink, deep violet (#54218C).
+    public static let urchinColor = SIMD3<Float>(84, 33, 140) / 255
+    /// The paper: the ink lifted this far towards white. Opaque.
+    public static let urchinPaperLift: Float = 0.8
+    /// Halftone cell size, as a fraction of the view's height.
+    public static let urchinDotCell: Float = 0.018
+    /// ...but never smaller than this many pixels, so the dots stay crisp
+    /// on a small, non-retina orb.
+    public static let urchinMinDotPixels: Float = 6
+    /// The screen's angle, in radians (a riso screen sits off the axes).
+    public static let urchinScreenAngle: Float = 0.3927
+    /// Ink grain: how much the dots' edges are roughened, 0...1.
+    public static let urchinGrain: Float = 0.12
+    /// How much the caustics brighten the body.
+    public static let urchinCausticStrength: Float = 0.8
+    /// Caustic cells across the view.
+    public static let urchinCausticScale: Float = 3
+    /// How fast the caustics drift and churn.
+    public static let urchinCausticSpeed: Float = 0.35
+    /// How thin the caustic lines are: higher, thinner.
+    public static let urchinCausticSharpness: Float = 2.5
+    /// Wrap lighting, soft as underwater light.
+    public static let urchinWrap: Float = 0.5
+    /// Depth haze: how far grazing edges are lifted towards the paper.
+    public static let urchinFog: Float = 0.2
+    /// How much darker the underside is, far from the light above.
+    public static let urchinDepthDarkening: Float = 0.35
+    /// A low-contrast highlight.
+    public static let urchinSpecularStrength: Float = 0.12
+    /// Share of the light from the ambient fill.
+    public static let urchinAmbient: Float = 0.15
+    /// Ink gamma: below 1 lays down more ink in the mid-tones, as a riso
+    /// drum does, so the form reads in solid shadow.
+    public static let urchinInkGamma: Float = 0.6
+    /// The key line: solid ink round the silhouette, where the surface faces
+    /// away by more than this (0 is edge-on, 1 faces the viewer).
+    public static let urchinKeyLine: Float = 0.16
+    /// Misregistration: the ink sits this far off the shape (fraction of the
+    /// view), leaving a sliver of bare paper down one side of the silhouette.
+    public static let urchinMisregistration = SIMD2<Float>(0.006, -0.004)
+    /// Physics: a lazy spin, as if drifting.
+    public static let urchinRotationSpeed: Float = 0.16
+    /// Spines are slow, heavily damped springs (fluid drag): ω, ζ.
+    public static let urchinMagnetFrequency: Float = 2.2
+    public static let urchinMagnetDamping: Float = 0.5
+    /// Ripples are slow and muffled: low speed, high damping.
+    public static let urchinWaveSpeed: Float = 0.22
+    public static let urchinWaveDamping: Float = 1.8
+    public static let urchinWaveStiffness: Float = 2.5
+    /// The current: each spine's tip sways this far (radians), this many
+    /// times a second, phase-shifted from spine to spine.
+    public static let urchinCurrentSway: Float = 0.05
+    public static let urchinCurrentRate: Float = 0.18
+
     // MARK: Cel theme (toon bands, a hard highlight, an ink outline, on twos)
 
     // Every tone is the theme's one colour, darkened (a multiplier on it) or
