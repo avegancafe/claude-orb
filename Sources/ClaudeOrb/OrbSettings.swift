@@ -44,6 +44,7 @@ struct OrbSettings {
         static let level = "orb.level"
         static let size = "orb.size"
         static let placement = "orb.placement"
+        static let theme = "orb.theme"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -58,6 +59,11 @@ struct OrbSettings {
     var size: OrbSize {
         get { OrbSize(rawValue: defaults.integer(forKey: Key.size)) ?? .default }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Key.size) }
+    }
+
+    var theme: OrbTheme {
+        get { defaults.string(forKey: Key.theme).flatMap(OrbTheme.named) ?? .default }
+        nonmutating set { defaults.set(newValue.id, forKey: Key.theme) }
     }
 
     var placement: SavedPlacement? {

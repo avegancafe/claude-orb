@@ -15,7 +15,7 @@ struct Drop: Equatable {
     func age(at now: Double) -> Double { now - time }
 
     /// Ring radius at `age`, in radians from the centre.
-    static func radius(age: Double) -> Double { Double(OrbLook.dropSpeed) * max(age, 0) }
+    static func radius(age: Double, speed: Float = OrbLook.dropSpeed) -> Double { Double(speed) * max(age, 0) }
 
     /// Width of the ring train's envelope at `age`, in radians: it widens as it travels.
     static func width(age: Double) -> Double {
@@ -33,11 +33,11 @@ struct Drop: Equatable {
 
     /// The two entries the vertex shader reads for this drop at `now`: centre
     /// (xyz) and ring height (w); ring radius (x) and envelope width (y).
-    func shaderData(at now: Double) -> [SIMD4<Float>] {
+    func shaderData(at now: Double, speed: Float = OrbLook.dropSpeed) -> [SIMD4<Float>] {
         let age = age(at: now)
         return [
             SIMD4<Float>(centre, Float(Self.amplitude(age: age))),
-            SIMD4<Float>(Float(Self.radius(age: age)), Float(Self.width(age: age)), 0, 0),
+            SIMD4<Float>(Float(Self.radius(age: age, speed: speed)), Float(Self.width(age: age)), 0, 0),
         ]
     }
 

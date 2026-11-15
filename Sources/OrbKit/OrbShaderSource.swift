@@ -21,9 +21,14 @@ struct Uniforms {
     float4 marks;         // x mark count, y valley ripple wavenumber, z peak width, w valley width
     float4 pin;           // rgb pin colour
     float4 hover;         // x hover ring count, y ring half-width
-    float4 material;      // x roughness, y specular strength, z ambient, w spike count
+    float4 material;      // z ambient, w spike count
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
+    float4 shading;       // x model (0 smooth, 1 cel), y roughness, z specular strength
+    float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
+    float4 celThresholds; // where bands 1, 2, 3 begin
+    float4 celTones;      // bands 0...3, as multipliers on the colour
+    float4 outline;       // x orb outline width, y pin outline width
 };
 
 // Buffer 2 ("shape") holds, per frame: for each spike, its body (xyz
@@ -240,12 +245,11 @@ static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *sh
     return p * surfaceRadius(p, U, shape, marks, hover);
 }
 
-vertex VertexOut orb_vertex(uint vid [[vertex_id]],
-                            const device packed_float3 *positions [[buffer(0)]],
-                            constant Uniforms &U [[buffer(1)]],
-                            constant float4 *shape [[buffer(2)]],
-                            constant float4 *marks [[buffer(3)]],
-                            constant float4 *hover [[buffer(4)]]) {
+// The orb's vertex, displaced onto the surface and pushed `extrude` further
+// out along its normal (the ink outline's hull; 0 for the orb itself).
+static VertexOut orbVertex(uint vid, const device packed_float3 *positions, constant Uniforms &U,
+                           constant float4 *shape, constant float4 *marks, constant float4 *hover,
+                           float extrude) {
     float3 p = normalize(float3(positions[vid]));
 
     // Recompute the normal from the displaced surface by finite differences,
@@ -261,35 +265,90 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
     if (dot(n, p) < 0.0) { n = -n; }
 
     VertexOut out;
-    float4 world = U.model * float4(p0, 1.0);
+    float4 world = U.model * float4(p0 + extrude * n, 1.0);
     out.position = U.projection * world;
     out.normal = (U.model * float4(n, 0.0)).xyz;
     return out;
 }
 
-fragment float4 orb_fragment(VertexOut in [[stage_in]],
-                             constant Uniforms &U [[buffer(1)]]) {
-    float3 n = normalize(in.normal);
+vertex VertexOut orb_vertex(uint vid [[vertex_id]],
+                            const device packed_float3 *positions [[buffer(0)]],
+                            constant Uniforms &U [[buffer(1)]],
+                            constant float4 *shape [[buffer(2)]],
+                            constant float4 *marks [[buffer(3)]],
+                            constant float4 *hover [[buffer(4)]]) {
+    return orbVertex(vid, positions, U, shape, marks, hover, 0.0);
+}
+
+// The ink outline: the same surface pushed out along its normals, drawn with
+// its front faces culled. Only the rim of back faces that sticks out past the
+// orb survives the depth test, as a line round the silhouette.
+vertex VertexOut orb_outline_vertex(uint vid [[vertex_id]],
+                                    const device packed_float3 *positions [[buffer(0)]],
+                                    constant Uniforms &U [[buffer(1)]],
+                                    constant float4 *shape [[buffer(2)]],
+                                    constant float4 *marks [[buffer(3)]],
+                                    constant float4 *hover [[buffer(4)]]) {
+    return orbVertex(vid, positions, U, shape, marks, hover, U.outline.x);
+}
+
+// Cel shading: the light (ambient fill included) cut into hard bands, each a
+// tone of the one colour, plus a hard-edged highlight lifted towards white.
+static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
     float3 l = normalize(U.lightDir.xyz);
-    float3 v = float3(0.0, 0.0, 1.0);
-    float3 h = normalize(l + v);
-
-    float roughness = U.material.x;
-    float specStrength = U.material.y;
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
     float ambient = U.material.z;
-
-    // Soft wrapped diffuse plus a sky/ground ambient fill.
     float wrap = saturate((dot(n, l) + 0.3) / 1.3);
     float hemi = mix(0.55, 1.0, n.y * 0.5 + 0.5);
-    float3 base = U.color.rgb;
-    float3 diffuse = base * (ambient * hemi + (1.0 - ambient) * wrap);
+    float light = ambient * hemi + (1.0 - ambient) * wrap;
 
-    // A broad, faint highlight: semi-matte.
+    int bands = int(U.cel.x);
+    float tone = U.celTones[0];
+    for (int i = 1; i < bands; i++) {
+        if (light >= U.celThresholds[i - 1]) { tone = U.celTones[i]; }
+    }
+    float3 colour = base * tone;
+    if (dot(n, h) > U.cel.y && dot(n, l) > 0.0) {
+        colour = mix(base, float3(1.0), U.cel.z);
+    }
+    return saturate(colour);
+}
+
+// Smooth, semi-matte shading: soft wrapped diffuse plus a sky/ground ambient
+// fill, and a broad, faint highlight.
+static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
+    float3 l = normalize(U.lightDir.xyz);
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
+    float roughness = U.shading.y;
+    float specStrength = U.shading.z;
+    float ambient = U.material.z;
+    float wrap = saturate((dot(n, l) + 0.3) / 1.3);
+    float hemi = mix(0.55, 1.0, n.y * 0.5 + 0.5);
+    float3 diffuse = base * (ambient * hemi + (1.0 - ambient) * wrap);
     float shininess = mix(80.0, 4.0, roughness);
     float spec = pow(saturate(dot(n, h)), shininess) * specStrength * saturate(dot(n, l));
+    return saturate(diffuse + spec);
+}
 
+// The theme's shading model. A new model is a new function and a new case here
+// (and in `ShadingModel` on the Swift side).
+static float3 shade(float3 n, float3 base, constant Uniforms &U) {
+    switch (int(U.shading.x)) {
+        case 1: return celShade(n, base, U);
+        default: return smoothShade(n, base, U);
+    }
+}
+
+fragment float4 orb_fragment(VertexOut in [[stage_in]],
+                             constant Uniforms &U [[buffer(1)]]) {
     // Premultiplied alpha; the orb itself is fully opaque.
-    return float4(saturate(diffuse + spec), 1.0);
+    return float4(shade(normalize(in.normal), U.color.rgb, U), 1.0);
+}
+
+// Ink: one flat dark orange, for the outlines of both the orb and the pins.
+fragment float4 ink_fragment(VertexOut in [[stage_in]],
+                             constant Uniforms &U [[buffer(1)]]) {
+    return float4(saturate(U.color.rgb * U.cel.w), 1.0);
 }
 
 // Pins: solid, never warbled. Each instance stands on its anchor at the
@@ -299,11 +358,8 @@ struct PinVertex {
     packed_float3 normal;
 };
 
-vertex VertexOut pin_vertex(uint vid [[vertex_id]],
-                            uint iid [[instance_id]],
-                            const device PinVertex *vertices [[buffer(0)]],
-                            constant Uniforms &U [[buffer(1)]],
-                            constant float4 *pins [[buffer(5)]]) {
+static VertexOut pinVertex(uint vid, uint iid, const device PinVertex *vertices, constant Uniforms &U,
+                           constant float4 *pins, float extrude) {
     float4 pin = pins[iid];
     float3 up = normalize(pin.xyz);
     float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
@@ -315,19 +371,37 @@ vertex VertexOut pin_vertex(uint vid [[vertex_id]],
     float3 n = t1 * localNormal.x + up * localNormal.y + t2 * localNormal.z;
 
     VertexOut out;
-    out.position = U.projection * (U.model * float4(p, 1.0));
+    out.position = U.projection * (U.model * float4(p + extrude * n, 1.0));
     out.normal = (U.model * float4(n, 0.0)).xyz;
     return out;
 }
 
+vertex VertexOut pin_vertex(uint vid [[vertex_id]],
+                            uint iid [[instance_id]],
+                            const device PinVertex *vertices [[buffer(0)]],
+                            constant Uniforms &U [[buffer(1)]],
+                            constant float4 *pins [[buffer(5)]]) {
+    return pinVertex(vid, iid, vertices, U, pins, 0.0);
+}
+
+vertex VertexOut pin_outline_vertex(uint vid [[vertex_id]],
+                                    uint iid [[instance_id]],
+                                    const device PinVertex *vertices [[buffer(0)]],
+                                    constant Uniforms &U [[buffer(1)]],
+                                    constant float4 *pins [[buffer(5)]]) {
+    return pinVertex(vid, iid, vertices, U, pins, U.outline.y);
+}
+
+// The pin keeps its own red in every theme. Cel cuts it into the same bands
+// as the orb; smooth shading gives it a small, glossier highlight than the orb's.
 fragment float4 pin_fragment(VertexOut in [[stage_in]],
                              constant Uniforms &U [[buffer(1)]]) {
     float3 n = normalize(in.normal);
+    if (int(U.shading.x) == 1) { return float4(celShade(n, U.pin.rgb, U), 1.0); }
     float3 l = normalize(U.lightDir.xyz);
     float3 h = normalize(l + float3(0.0, 0.0, 1.0));
     float wrap = saturate((dot(n, l) + 0.3) / 1.3);
-    float3 base = U.pin.rgb;
-    float3 diffuse = base * (0.45 + 0.55 * wrap);
+    float3 diffuse = U.pin.rgb * (0.45 + 0.55 * wrap);
     float spec = pow(saturate(dot(n, h)), 24.0) * 0.25;
     return float4(saturate(diffuse + spec), 1.0);
 }

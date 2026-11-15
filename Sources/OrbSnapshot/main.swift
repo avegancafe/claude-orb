@@ -10,6 +10,8 @@
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
 // waiting (with its red pin), working, done, and done four days ago
 // (eroded). With `--demo-hover`, a hover ripple spreads from the middle.
+// `--theme cel` picks a theme (default ferrofluid); a stepped theme's time is
+// held to the start of its step, as the app does.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -19,20 +21,33 @@ import UniformTypeIdentifiers
 
 let demoMarks = CommandLine.arguments.contains("--demo-marks")
 let demoHover = CommandLine.arguments.contains("--demo-hover")
-let args = CommandLine.arguments.filter { !$0.hasPrefix("--demo-") }
+var themeID = OrbTheme.default.id
+var rest = Array(CommandLine.arguments)
+if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
+    themeID = rest[i + 1]
+    rest.removeSubrange(i...(i + 1))
+}
+guard let theme = OrbTheme.named(themeID) else {
+    let names = OrbTheme.all.map(\.id).joined(separator: ", ")
+    FileHandle.standardError.write("unknown theme \(themeID); one of \(names)\n".data(using: .utf8)!)
+    exit(2)
+}
+let args = rest.filter { !$0.hasPrefix("--demo-") }
 guard args.count >= 2 else {
     FileHandle.standardError.write("usage: OrbSnapshot <out.png> [time] [size]\n".data(using: .utf8)!)
     exit(2)
 }
 let outPath = args[1]
-let time = args.count > 2 ? Double(args[2]) ?? 0 : 0
+var clock = OrbClock(stepRate: theme.stepRate)
+clock.tick(elapsed: args.count > 2 ? Double(args[2]) ?? 0 : 0, wall: { 0 }, spinPaused: false)
+let time = clock.time
 let side = args.count > 3 ? Int(args[3]) ?? 720 : 720
 
 guard let device = MTLCreateSystemDefaultDevice() else {
     FileHandle.standardError.write("no Metal device\n".data(using: .utf8)!)
     exit(1)
 }
-let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
 if demoMarks { renderer.marks = demoSessionMarks(at: time) }
 if demoHover {
     let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
@@ -61,7 +76,7 @@ guard CGImageDestinationFinalize(destination) else {
     FileHandle.standardError.write("could not write \(outPath)\n".data(using: .utf8)!)
     exit(1)
 }
-print("wrote \(outPath) (\(side)x\(side), t=\(time)s)")
+print("wrote \(outPath) (\(side)x\(side), t=\(time)s, \(theme.name))")
 
 if args.count > 4, let frames = Int(args[4]), frames > 0 {
     let color = MTLTextureDescriptor.texture2DDescriptor(

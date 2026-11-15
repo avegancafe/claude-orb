@@ -1,18 +1,29 @@
+import Foundation
 import Metal
 import Testing
 @testable import OrbKit
 
 /// Renders one frame of the real orb pipeline offscreen and checks the pixels:
-/// transparent corners, an opaque orange middle.
+/// transparent corners, an opaque orange middle, flat cel tones, an ink
+/// outline, and poses that hold for a whole animation step.
 @Suite(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
 struct OffscreenRenderTests {
     struct Pixel { var r, g, b, a: UInt8 }
 
-    static func render(size: Int, time: Double, marks: [Mark] = []) throws -> (pixel: (Int, Int) -> Pixel, size: Int) {
+    static func render(
+        size: Int, time: Double, marks: [Mark] = [], theme: OrbTheme = .default
+    ) throws -> (pixel: (Int, Int) -> Pixel, size: Int) {
         let device = try #require(MTLCreateSystemDefaultDevice())
-        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
         renderer.marks = marks
-        let texture = try renderer.renderOffscreen(width: size, height: size, time: time)
+        return try pixels(renderer: renderer, size: size, time: time)
+    }
+
+    static func pixels(
+        renderer: OrbRenderer, size: Int, time: Double, wallTime: Double? = nil, spinTime: Double? = nil
+    ) throws -> (pixel: (Int, Int) -> Pixel, size: Int) {
+        let texture = try renderer.renderOffscreen(
+            width: size, height: size, time: time, wallTime: wallTime, spinTime: spinTime)
         var bytes = [UInt8](repeating: 0, count: size * size * 4)
         texture.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
         return ({ x, y in
@@ -32,9 +43,151 @@ struct OffscreenRenderTests {
         return h < 0 ? h + 360 : h
     }
 
+    static var cel: OrbTheme.Cel {
+        guard case .cel(let cel) = OrbTheme.cel.shading else { fatalError("Cel isn't cel-shaded") }
+        return cel
+    }
+
+    /// The Cel theme's colour times `tone`, or lifted `lift` of the way to white, in 8-bit.
+    static func tone(_ tone: Float, lift: Float = 0) -> SIMD3<Float> {
+        let c = OrbTheme.cel.color * tone
+        return (c + (SIMD3<Float>(repeating: 1) - c) * lift) * 255
+    }
+
+    static func matches(_ p: Pixel, _ t: SIMD3<Float>, tolerance: Float = 2.5) -> Bool {
+        abs(Float(p.r) - t.x) <= tolerance && abs(Float(p.g) - t.y) <= tolerance && abs(Float(p.b) - t.z) <= tolerance
+    }
+
+    /// Every flat tone the Cel orb is drawn in: the bands, the highlight and the ink.
+    static var celTones: [SIMD3<Float>] {
+        cel.bandTones.map { tone($0) } + [tone(1, lift: cel.specularTone), tone(cel.outlineTone)]
+    }
+
+    /// The share of the orb's opaque pixels that are one of Cel's flat tones.
+    static func flatShare(_ pixel: (Int, Int) -> Pixel, size: Int) -> (share: Double, opaque: Int) {
+        let tones = celTones
+        var opaque = 0, flat = 0
+        for y in 0..<size {
+            for x in 0..<size {
+                let p = pixel(x, y)
+                guard p.a == 255 else { continue }
+                opaque += 1
+                if tones.contains(where: { matches(p, $0) }) { flat += 1 }
+            }
+        }
+        return (Double(flat) / Double(max(opaque, 1)), opaque)
+    }
+
+    @Test(arguments: [0.0, 7.3, 41.3])
+    func celIsDrawnInAFewFlatTones(time: Double) throws {
+        // Cel shading: the lit area is the bands, the hard highlight and the
+        // ink, nothing in between. A little slack for pixels where the GPU
+        // rounds a channel the other way.
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: .cel)
+        let (share, opaque) = Self.flatShare(pixel, size: size)
+        #expect(opaque > 1000)
+        #expect(share >= 0.98, "only \(Int(share * 100))% of the orb's pixels are one of Cel's \(Self.celTones.count) tones at t=\(time)")
+    }
+
     @Test(arguments: [0.0, 7.3])
-    func cornersAreTransparentAndCentreIsOpaqueOrange(time: Double) throws {
-        let (pixel, size) = try Self.render(size: 256, time: time)
+    func ferrofluidStaysSmooth(time: Double) throws {
+        // The default theme keeps its soft gradients: most of it is none of Cel's tones.
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: .ferrofluid)
+        let (share, _) = Self.flatShare(pixel, size: size)
+        #expect(share < 0.5, "\(Int(share * 100))% of Ferrofluid's pixels look cel-shaded at t=\(time)")
+    }
+
+    @Test(arguments: [0.0, 7.3])
+    func celSilhouetteHasAnInkOutline(time: Double) throws {
+        // Coming in from the left edge, the first pixel on the orb is ink: a
+        // dark orange, darker than the shadow band.
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: .cel)
+        let ink = Self.tone(Self.cel.outlineTone)
+        let shadow = Self.tone(Self.cel.bandTones[0])
+        // A spike tip thinner than a pixel can leave the odd row without ink.
+        var rows = 0, inked = 0, dark = 0
+        for y in stride(from: 0, to: size, by: 2) {
+            guard let x = (0..<size).first(where: { pixel($0, y).a == 255 }) else { continue }
+            rows += 1
+            let p = pixel(x, y)
+            if Self.matches(p, ink) { inked += 1 }
+            if Float(p.r) < shadow.x - 10 { dark += 1 }
+        }
+        #expect(rows > 40)
+        #expect(Double(inked) >= 0.9 * Double(rows), "\(inked) of \(rows) rows start with ink at t=\(time)")
+        #expect(Double(dark) >= 0.9 * Double(rows), "\(dark) of \(rows) rows start darker than the shadow band")
+    }
+
+    @Test func celPosesHoldForAWholeStep() throws {
+        // On twos: two moments inside one step render the very same pose,
+        // and the next step renders a different one. A waiting session's
+        // twitching peak and pin are on, so the marks' clock is stepped too.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
+        let step = 1 / (try #require(OrbTheme.cel.stepRate))
+        var clock = OrbClock(stepRate: OrbTheme.cel.stepRate)
+        var wall = 800_000_000.0
+        renderer.marks = [Self.waitingMark(at: wall)]
+        func frame(_ elapsed: Double) throws -> [UInt8] {
+            wall += 0.03  // the wall clock moves on every frame; only a new step reads it
+            clock.tick(elapsed: elapsed, wall: { wall }, spinPaused: false)
+            return try Self.bytes(renderer: renderer, clock: clock)
+        }
+        let first = try frame(5 * step + 0.1 * step)
+        let second = try frame(5 * step + 0.9 * step)
+        #expect(first == second, "two moments in one step drew different frames")
+        let next = try frame(6 * step + 0.1 * step)
+        #expect(first != next, "the next step should move on")
+    }
+
+    @Test func themesSwitchAtRuntime() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let switching = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
+        let ferrofluid = try Self.bytes(renderer: switching, time: 2)
+        switching.theme = .cel
+        let cel = try Self.bytes(renderer: switching, time: 2)
+        let freshCel = try Self.bytes(
+            renderer: OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel), time: 2)
+        #expect(cel == freshCel, "switching to Cel should draw what a Cel renderer draws")
+        #expect(cel != ferrofluid)
+        switching.theme = .ferrofluid
+        #expect(try Self.bytes(renderer: switching, time: 2) == ferrofluid, "switching back should restore Ferrofluid")
+    }
+
+    static func waitingMark(at wall: Double) -> Mark {
+        let anchor = OrbRenderer.objectDirection(forView: [0.3, 0.2, 0.93], time: 0)
+        let s = Double(anchor.x), y = Double(anchor.y), z = Double(anchor.z)
+        var session = OrbSession(
+            id: "waiting", anchor: SIMD3<Double>(s, y, z),
+            at: Date(timeIntervalSinceReferenceDate: wall - 600), parentPID: 0, cwd: nil)
+        session.liveState = .waiting
+        session.waitingSince = Date(timeIntervalSinceReferenceDate: wall - 1)
+        session.questionCount = 3
+        session.questionTimes = [Date(timeIntervalSinceReferenceDate: wall - 1)]
+        session.lastEventAt = Date(timeIntervalSinceReferenceDate: wall - 1)
+        return OrbMarks.marks(from: [session], now: Date(timeIntervalSinceReferenceDate: wall))[0]
+    }
+
+    static func bytes(renderer: OrbRenderer, time: Double) throws -> [UInt8] {
+        flatten(try pixels(renderer: renderer, size: 128, time: time))
+    }
+
+    static func bytes(renderer: OrbRenderer, clock: OrbClock) throws -> [UInt8] {
+        flatten(try pixels(
+            renderer: renderer, size: 128, time: clock.time, wallTime: clock.wallTime, spinTime: clock.spinTime))
+    }
+
+    static func flatten(_ image: (pixel: (Int, Int) -> Pixel, size: Int)) -> [UInt8] {
+        let size = image.size
+        return (0..<size * size).flatMap { i -> [UInt8] in
+            let p = image.pixel(i % size, i / size)
+            return [p.r, p.g, p.b, p.a]
+        }
+    }
+
+    @Test(arguments: OrbTheme.all, [0.0, 7.3])
+    func cornersAreTransparentAndCentreIsOpaqueOrange(theme: OrbTheme, time: Double) throws {
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
         let last = size - 1
 
         for (x, y) in [(0, 0), (last, 0), (0, last), (last, last)] {
@@ -43,7 +196,7 @@ struct OffscreenRenderTests {
 
         let centre = pixel(size / 2, size / 2)
         #expect(centre.a == 255, "centre should be opaque, got alpha \(centre.a)")
-        #expect(centre.r > centre.g && centre.g > centre.b, "centre should be orange, got \(centre)")
+        #expect(centre.r > centre.g && centre.g > centre.b, "\(theme.name) centre should be orange, got \(centre)")
         let h = Self.hue(centre)
         #expect((15...45).contains(h), "centre hue \(h)° should be orange")
     }
@@ -52,12 +205,12 @@ struct OffscreenRenderTests {
     /// alignments of swells, crests and blobs get a chance to show up.
     static let sampleTimes: [Double] = [0, 3, 7.3] + (0..<29).map { Double($0) * 123.7 + 41.3 }
 
-    @Test(arguments: sampleTimes)
-    func spikeTipsStayInsideTheView(time: Double) throws {
+    @Test(arguments: OrbTheme.all, sampleTimes)
+    func spikeTipsStayInsideTheView(theme: OrbTheme, time: Double) throws {
         // Everything outside the `viewFill` circle must stay transparent, or
         // `OrbGeometry.maxRadius` is too small and tips get clipped at the
         // window edge.
-        let (pixel, size) = try Self.render(size: 256, time: time)
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
         let c = Double(size) / 2
         let limit = c * Double(OrbGeometry.viewFill) + 1.5
         var outside = 0
@@ -67,14 +220,14 @@ struct OffscreenRenderTests {
                 if (dx * dx + dy * dy).squareRoot() > limit && pixel(x, y).a != 0 { outside += 1 }
             }
         }
-        #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle at t=\(time)")
+        #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle in \(theme.name) at t=\(time)")
     }
 
-    @Test(arguments: sampleTimes)
-    func orbFillsAboutTheExpectedDisc(time: Double) throws {
+    @Test(arguments: OrbTheme.all, sampleTimes)
+    func orbFillsAboutTheExpectedDisc(theme: OrbTheme, time: Double) throws {
         // A point just inside the clickable disc is always on the ball, so the
         // hit-test never lets a click through the solid core.
-        let (pixel, size) = try Self.render(size: 256, time: time)
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
         let r = OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.9
         let c = Double(size) / 2
         for k in 0..<16 {

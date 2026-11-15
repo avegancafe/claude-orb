@@ -20,9 +20,24 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// and a small rect round its head in this view's coordinates.
     var onPinClicked: ((String, NSRect) -> Void)?
 
-    /// The clock the spin runs on: it stands still while `pausesRotation` is set.
-    private var spinTime: Double = 0
-    private var lastFrameTime: CFTimeInterval?
+    /// The animation clock: time, wall time and the spin (which stands still
+    /// while `pausesRotation` is set), stepped on twos when the theme asks.
+    private var clock = OrbClock()
+
+    /// The orb's look and motion. Takes effect on the next tick.
+    var theme: OrbTheme {
+        get { renderer.theme }
+        set {
+            renderer.theme = newValue
+            clock.stepRate = newValue.stepRate
+            preferredFramesPerSecond = newValue.framesPerSecond
+            needsPose = true
+        }
+    }
+    /// The drawable size the last pose was drawn at, to redraw on a resize.
+    private var lastDrawnSize: CGSize = .zero
+    /// Set when the marks change, so the next tick draws them.
+    private var needsPose = true
     /// Rings spreading from under the pointer, and when the last one started.
     private var hoverRings: [HoverRing] = []
     private var lastHoverRingTime = -Double.infinity
@@ -39,7 +54,7 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// Moves shorter than this stay a click.
     private let dragThreshold: CGFloat = 3
 
-    init?(orbFrame frame: NSRect) {
+    init?(orbFrame frame: NSRect, theme: OrbTheme) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             return nil
         }
@@ -47,7 +62,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         do {
             renderer = try OrbRenderer(
                 device: device, colorPixelFormat: .bgra8Unorm,
-                depthPixelFormat: .depth32Float, sampleCount: sampleCount)
+                depthPixelFormat: .depth32Float, sampleCount: sampleCount, theme: theme)
         } catch {
             FileHandle.standardError.write(Data("ClaudeOrb: couldn't build the orb renderer: \(error)\n".utf8))
             return nil
@@ -59,7 +74,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         depthStencilPixelFormat = .depth32Float
         self.sampleCount = sampleCount
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        preferredFramesPerSecond = OrbLook.framesPerSecond
+        self.theme = theme
         wantsLayer = true
         layer?.isOpaque = false
         layer?.backgroundColor = .clear
@@ -81,27 +96,33 @@ final class OrbView: MTKView, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         updateClickThrough()
+        let now = CACurrentMediaTime()
+        if let markSource, now - lastMarkRefresh >= Self.markRefreshInterval {
+            renderer.marks = markSource(Date())
+            lastMarkRefresh = now
+            needsPose = true
+        }
+        let newStep = clock.tick(
+            elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate }, spinPaused: pausesRotation)
+        updateHoverRings(at: now - startTime)
+        // On twos: a tick inside the same step would draw the same pose again,
+        // so it skips the GPU and the last frame stays on screen. A continuous
+        // theme gets a new pose every tick.
+        let size = drawableSize
+        guard newStep || needsPose || size != lastDrawnSize else { return }
         guard
             let pass = currentRenderPassDescriptor,
             let drawable = currentDrawable,
             let commandBuffer = commandQueue.makeCommandBuffer()
         else { return }
-        let now = CACurrentMediaTime()
-        if let markSource, now - lastMarkRefresh >= Self.markRefreshInterval {
-            renderer.marks = markSource(Date())
-            lastMarkRefresh = now
-        }
-        if let lastFrameTime, !pausesRotation { spinTime += now - lastFrameTime }
-        lastFrameTime = now
-        let time = now - startTime
-        updateHoverRings(at: time)
-        let size = drawableSize
+        needsPose = false
+        lastDrawnSize = size
         renderer.encode(
             into: commandBuffer, pass: pass,
-            time: time,
+            time: clock.time,
             aspect: Float(size.width / max(size.height, 1)),
-            wallTime: Date().timeIntervalSinceReferenceDate,
-            spinTime: spinTime)
+            wallTime: clock.wallTime,
+            spinTime: clock.spinTime)
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
@@ -111,7 +132,8 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// Only the ball catches clicks. A transparent CAMetalLayer still swallows
     /// clicks at the window-server level, so instead of relying on per-pixel
     /// alpha the window ignores the mouse whenever the pointer is off the ball.
-    /// Checked every frame (30 fps): no event monitors, no permissions.
+    /// Checked every tick (the theme's frame rate, 24 or 30 fps), even ones
+    /// that skip drawing: no event monitors, no permissions.
     private func updateClickThrough() {
         guard let window, mouseDownLocation == nil else { return }  // never flip mid-drag
         let inWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
@@ -174,7 +196,9 @@ final class OrbView: MTKView, MTKViewDelegate {
 
     /// The pin under `point` (this view's coordinates), if any.
     private func pin(at point: NSPoint) -> PinSpot? {
-        OrbPins.hit(point, marks: renderer.marks, spinTime: spinTime, viewSize: bounds.size)
+        OrbPins.hit(
+            point, marks: renderer.marks, spinTime: clock.spinTime, viewSize: bounds.size,
+            rotationSpeed: theme.motion.rotationSpeed)
     }
 
     /// While the pointer rests on the ball, starts a ring under it every
@@ -186,7 +210,9 @@ final class OrbView: MTKView, MTKViewDelegate {
         let inView = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         guard
             OrbGeometry.isOnBall(inView, viewSize: bounds.size),
-            let origin = OrbPins.surfaceDirection(at: inView, spinTime: spinTime, viewSize: bounds.size)
+            let origin = OrbPins.surfaceDirection(
+                at: inView, spinTime: clock.spinTime, viewSize: bounds.size,
+                rotationSpeed: theme.motion.rotationSpeed)
         else { return }
         hoverRings.append(HoverRing(origin: origin, startTime: time))
         if hoverRings.count > OrbLook.maxHoverRings { hoverRings.removeFirst() }
