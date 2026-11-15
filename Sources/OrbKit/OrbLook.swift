@@ -432,9 +432,6 @@ public enum OrbLook {
     /// moving, in core radii per second: rapid force clicks on one spot stack
     /// up to this and no further.
     public static let pushMaxSpeed: Float = 8
-    /// Clicks: a click fires this long after the button goes down (or on
-    /// release, if sooner), so a press that turns into a drag can call it off.
-    public static let clickCommitDelay: Double = 0.06
     /// Clicks: a mouse (which reports no pressure) clicks at this share of full strength.
     public static let clickMouseShare: Float = 0.6
     /// Clicks: the lightest Force Touch press, as a share of full strength;
@@ -468,6 +465,37 @@ public enum OrbLook {
     /// three of these), out a little slower.
     public static let anticipationEaseIn: Double = 0.33
     public static let anticipationEaseOut: Double = 0.5
+
+    // MARK: Turning the orb by hand (OrbSpin)
+
+    /// A fling's speed comes from the drag's last this-many seconds; a
+    /// pointer that sat still that long before letting go doesn't fling.
+    public static let flingWindow: Double = 0.08
+    /// The fastest a fling turns, radians per second.
+    public static let flingMaxSpeed: Float = 12
+    /// Friction: a fling slows by 1/e every this-many seconds...
+    public static let flingFriction: Double = 0.7
+    /// ...and stops below this speed (radians per second).
+    public static let flingStopSpeed: Float = 0.02
+    /// After letting go, the automatic spin eases back to full speed over this long.
+    public static let spinEaseBack: Double = 2
+    /// The turn's angular acceleration fed to the fluid is capped here
+    /// (radians per second squared) and smoothed over this time constant
+    /// (seconds): mouse-made speeds are spiky.
+    public static let spinMaxAcceleration: Float = 60
+    public static let spinAccelerationSmoothing: Double = 0.05
+    /// How hard a turn's acceleration sloshes the fluid: the surface tilts
+    /// against it, piling up on the trailing side (core radii per second
+    /// squared per radian per second squared).
+    public static let spinSlosh: Float = 0.08
+    /// How far a turn's acceleration leaves the towers' tips lagging (radians
+    /// of lag per radian per second squared, before their spring pulls them
+    /// back), the lag spring's frequency (radians per second) and damping
+    /// ratio, and the most a tip lags (radians).
+    public static let towerLagGain: Float = 0.05
+    public static let towerLagFrequency: Float = 6
+    public static let towerLagDamping: Float = 0.35
+    public static let towerLagMax: Float = 0.08
 
     // MARK: Pins
 

@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         orbView = view
         orbView.autoresizingMask = [.width, .height]
         orbView.onMoved = { [weak self] in self?.savePlacement() }
+        // Turning the orb would carry the pin out from under the peek's arrow.
+        orbView.onTurnStarted = { [weak self] in self?.peek.close() }
         let erosionScale = OrbMarks.erosionScale()
         orbView.markSource = { [eventLogger] now in
             guard eventLogger.isReady else { return nil }

@@ -32,8 +32,10 @@ public struct OrbClock {
     /// Moves the clock to `elapsed` seconds since the animation started.
     /// Returns true when a new pose began: every tick when continuous, only
     /// at a new step when stepped. `wall` is only read when a pose begins.
+    /// `spinRate` scales how fast the spin's clock runs (0...1: held while
+    /// the user drags the orb, easing back in after), so it never jumps.
     @discardableResult
-    public mutating func tick(elapsed: Double, wall: () -> Double, spinPaused: Bool) -> Bool {
+    public mutating func tick(elapsed: Double, wall: () -> Double, spinPaused: Bool, spinRate: Double = 1) -> Bool {
         let poseTime: Double
         if let stepRate, stepRate > 0 {
             let index = Int64((elapsed * stepRate).rounded(.down))
@@ -44,7 +46,7 @@ public struct OrbClock {
             step = nil
             poseTime = elapsed
         }
-        if started, !spinPaused { spinTime += max(poseTime - time, 0) }
+        if started, !spinPaused { spinTime += max(poseTime - time, 0) * min(max(spinRate, 0), 1) }
         started = true
         time = poseTime
         wallTime = wall()

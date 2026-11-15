@@ -124,6 +124,8 @@ public final class OrbFluid {
         }
         towers = [:]
         lingering = []
+        lag = .zero
+        lagSpeed = .zero
         impacts = []
         for mark in marks {
             towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time))
@@ -239,6 +241,25 @@ public final class OrbFluid {
         bursts.removeAll { $0.start.map { $0 + last <= t + 1e-9 } ?? false }
         impacts.removeAll { t - $0.time > 6 * OrbLook.bodyWobbleDecay }
 
+        // Turning the orb by hand: the surface tilts against the turn's
+        // acceleration, piling up on the trailing side (a sideways slosh, as
+        // in a bowl you shove), and the towers' tips lag behind on a spring.
+        let alpha = turnAcceleration
+        if simd_length_squared(alpha) > 0 || simd_length_squared(lag) > 0 || simd_length_squared(lagSpeed) > 0 {
+            let tilt = -motion.slosh * simd_cross(alpha, towardViewer)
+            if simd_length_squared(tilt) > 0 {
+                for i in 0..<n { force[i] += simd_dot(points[i], tilt) }
+            }
+            let w = motion.towerLagFrequency
+            let lagAccel = -w * w * lag - 2 * motion.towerLagDamping * w * lagSpeed - motion.towerLag * alpha
+            lagSpeed += dt * lagAccel
+            lag += dt * lagSpeed
+            if simd_length(lag) < 1e-6, simd_length(lagSpeed) < 1e-6, simd_length_squared(alpha) == 0 {
+                lag = .zero
+                lagSpeed = .zero
+            }
+        }
+
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
         // debug builds (the tests) ranges and checked subscripts cost far more.
@@ -312,6 +333,30 @@ public final class OrbFluid {
     static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
         let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
         return t * t * (3 - 2 * t)
+    }
+
+    /// The user's turn of the orb: its angular acceleration and the direction
+    /// towards the viewer, both in object space (`setTurn`).
+    private var turnAcceleration: SIMD3<Float> = .zero
+    private var towardViewer: SIMD3<Float> = [0, 0, 1]
+    /// How far the towers' tips lag behind the turn (a small rotation, object
+    /// space) and how fast that lag is changing.
+    private var lag: SIMD3<Float> = .zero
+    private var lagSpeed: SIMD3<Float> = .zero
+
+    /// The user's turn of the orb, for the next steps: its angular
+    /// acceleration and the direction towards the viewer, in object space.
+    /// Only the turn by hand, never the automatic spin, which is steady.
+    public func setTurn(acceleration: SIMD3<Float>, towardViewer: SIMD3<Float>) {
+        turnAcceleration = acceleration
+        self.towardViewer = simd_length_squared(towardViewer) > 0 ? simd_normalize(towardViewer) : [0, 0, 1]
+    }
+
+    /// How far a tower's tip at `anchor` lags behind the turn, across the
+    /// anchor (object space): it trails the way the surface just moved, then
+    /// springs back.
+    public func towerLag(at anchor: SIMD3<Float>) -> SIMD3<Float> {
+        simd_cross(lag, simd_normalize(anchor))
     }
 
     /// Clicks' bursts still to land: where, how hard (a share of the
