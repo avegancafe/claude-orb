@@ -12,8 +12,8 @@ public enum OrbLook {
 
     /// How many spikes stick out of the orb.
     public static let spikeCount = 42
-    /// Spike length, as a fraction of the orb's core radius.
-    public static let spikeHeight: Float = 0.75
+    /// Average spike length, as a fraction of the orb's core radius.
+    public static let spikeHeight: Float = 0.66
     /// Angular radius of a spike's soft body on the core sphere, in radians.
     /// Bodies overlap and sum, so neighbouring spikes melt into each other.
     public static let spikeWidth: Float = 0.34
@@ -28,6 +28,27 @@ public enum OrbLook {
     public static let spikeSway: Float = 0.07
     /// How fast spikes swell and sway.
     public static let spikeMotionSpeed: Float = 0.45
+
+    // Breaking the regularity, so the orb looks grown rather than machined.
+
+    /// How far each spike's direction is pushed off its even spiral spot, in
+    /// radians (per axis, before normalizing).
+    public static let spikeJitter: Float = 0.3
+    /// The closest two spike directions may sit, in radians. Summed bodies that
+    /// land closer would stack into one double-tall spike.
+    public static let spikeMinSeparation: Float = 0.36
+    /// Each spike's fixed height is the average times 1 ± this.
+    public static let spikeHeightVariation: Float = 0.3
+    /// Each spike's fixed width is the average times 1 ± this.
+    public static let spikeWidthVariation: Float = 0.22
+    /// How much each spike's width breathes over time, as a fraction of its width.
+    public static let spikeWidthBreath: Float = 0.1
+    /// How far each tip leans off its body for good, in radians. Keep the lean
+    /// plus the wobble under half a tip's width, or a tip splits off as a
+    /// second point.
+    public static let spikeTipLean: Float = 0.025
+    /// How far each tip wobbles around its lean over time, in radians per axis.
+    public static let spikeTipWobble: Float = 0.012
 
     // MARK: Material (one semi-matte orange)
 
@@ -49,12 +70,50 @@ public enum OrbLook {
     public static let rotationSpeed: Float = 0.25
     /// How far the spin axis leans towards the viewer, in radians.
     public static let axisTilt: Float = 0.35
-    /// Warble height, as a fraction of the core radius.
+    /// Warble height, as a fraction of the core radius: the big slow blobs.
     public static let warbleAmplitude: Float = 0.07
     /// How fast the warble churns.
     public static let warbleSpeed: Float = 0.45
     /// Size of the warble's blobs: higher means smaller, busier blobs.
     public static let warbleScale: Float = 1.6
+    /// Noise layers stacked into the warble, each finer and faster than the last.
+    public static let warbleOctaves = 3
+    /// How much finer each warble layer is than the one before.
+    public static let warbleLacunarity: Float = 2.0
+    /// How much weaker each warble layer is than the one before. Raise it for
+    /// more fine ripple on the core.
+    public static let warbleGain: Float = 0.6
+    /// How much faster each warble layer churns than the one before.
+    public static let warbleOctaveSpeedup: Float = 1.5
+    /// How strongly the warble's coordinates are pushed around by more noise
+    /// (domain warping), so it folds and gurgles instead of sliding.
+    public static let warbleWarp: Float = 0.9
+
+    // Ripples on the spike flanks. Flanks run almost straight out, so pushing
+    // the surface outwards barely shows there; these move it sideways instead.
+
+    /// How far the warble drags spikes sideways, in radians, so their outlines wobble.
+    public static let flankWarp: Float = 0.025
+    /// How much rings of bulge running up each spike change its width, as a fraction.
+    public static let flankRingAmount: Float = 0.08
+    /// Distance between flank rings, in radians of angle from the spike's axis.
+    public static let flankRingLength: Float = 0.17
+    /// How fast flank rings climb towards the tip, in radians per second.
+    public static let flankRingSpeed: Float = 0.05
+
+    // Travelling waves: slow rings spreading across the whole surface from a
+    // few drifting sources, like ripples on a liquid.
+
+    /// Wave height, as a fraction of the core radius.
+    public static let waveAmplitude: Float = 0.04
+    /// Distance between wave crests, in radians across the surface.
+    public static let waveLength: Float = 0.34
+    /// How fast the crests travel, in radians per second.
+    public static let waveSpeed: Float = 0.12
+    /// How many points the waves spread from. At most `maxWaveSources`.
+    public static let waveSourceCount = 3
+    /// How fast the wave sources wander over the orb, in radians per second.
+    public static let waveSourceDrift: Float = 0.05
 
     // MARK: Rendering budget
 
@@ -64,6 +123,8 @@ public enum OrbLook {
     /// Frame rate of the always-on animation. Low on purpose: the orb runs all
     /// day on laptops.
     public static let framesPerSecond = 30
+    /// Upper bound on `waveSourceCount`, so the per-frame data stays small.
+    public static let maxWaveSources = 4
 }
 
 /// Where the orb sits inside its square view. Shared by the projection and the
@@ -80,7 +141,15 @@ public enum OrbGeometry {
     /// (the core sphere has radius 1). Noise can overshoot its nominal range a
     /// little, hence the 1.5.
     public static var maxRadius: Float {
-        1 + OrbLook.spikeHeight * (1 + OrbLook.spikePulse) + OrbLook.warbleAmplitude * 1.5
+        let tallestSpike = OrbLook.spikeHeight * (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikePulse)
+        var warbleLayers: Float = 0, layer: Float = 1
+        for _ in 0..<OrbLook.warbleOctaves {
+            warbleLayers += layer
+            layer *= OrbLook.warbleGain
+        }
+        // Crests from different sources rarely line up, so two crests' worth.
+        let waves = OrbLook.waveAmplitude * Float(min(OrbLook.waveSourceCount, 2))
+        return 1 + tallestSpike + OrbLook.warbleAmplitude * warbleLayers * 1.5 + waves
     }
 
     /// Normalized-device units per object unit.

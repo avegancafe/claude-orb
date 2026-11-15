@@ -6,7 +6,11 @@ struct OrbUniforms {
     var model: simd_float4x4
     var projection: simd_float4x4
     var spike: SIMD4<Float>
+    var flankRing: SIMD4<Float>
     var warble: SIMD4<Float>
+    var warbleDetail: SIMD4<Float>
+    var flow: SIMD4<Float>
+    var wave: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -27,6 +31,7 @@ public final class OrbRenderer {
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
     private let spikeBases: [SpikeBase]
+    private let waveSources: [WaveSource]
 
     public init(
         device: MTLDevice,
@@ -68,6 +73,7 @@ public final class OrbRenderer {
         indexCount = mesh.indices.count
 
         spikeBases = SpikeBase.make(count: OrbLook.spikeCount)
+        waveSources = WaveSource.make(count: min(OrbLook.waveSourceCount, OrbLook.maxWaveSources))
     }
 
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
@@ -78,10 +84,12 @@ public final class OrbRenderer {
     public func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float) {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "Orb"
-        var uniforms = Self.uniforms(time: time, aspect: aspect, spikeCount: spikeBases.count)
-        // Small enough for setVertexBytes (under 4 KB), so no buffer juggling.
-        var spikes = spikeBases.map { $0.state(at: time) }
-        if spikes.isEmpty { spikes = [.zero] }
+        var uniforms = Self.uniforms(
+            time: time, aspect: aspect, spikeCount: spikeBases.count, waveSourceCount: waveSources.count)
+        // Per-frame shape data: two entries per spike (body, then tip), then
+        // one per wave source. Small enough for setVertexBytes (under 4 KB),
+        // so no buffer juggling.
+        var spikes = Self.shapeData(spikes: spikeBases, waveSources: waveSources, time: time)
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
@@ -95,7 +103,20 @@ public final class OrbRenderer {
         encoder.endEncoding()
     }
 
-    static func uniforms(time: Double, aspect: Float, spikeCount: Int) -> OrbUniforms {
+    /// The per-frame shape data the vertex shader reads from buffer 2.
+    static func shapeData(spikes: [SpikeBase], waveSources: [WaveSource], time: Double) -> [SIMD4<Float>] {
+        var data: [SIMD4<Float>] = []
+        data.reserveCapacity(spikes.count * 2 + waveSources.count)
+        for spike in spikes {
+            let state = spike.state(at: time)
+            data.append(state.body)
+            data.append(state.tip)
+        }
+        for source in waveSources { data.append(source.state(at: time)) }
+        return data.isEmpty ? [.zero] : data
+    }
+
+    static func uniforms(time: Double, aspect: Float, spikeCount: Int, waveSourceCount: Int) -> OrbUniforms {
         let spin = Float(time.truncatingRemainder(dividingBy: 2 * .pi / Double(OrbLook.rotationSpeed)))
             * OrbLook.rotationSpeed
         let model = rotationX(OrbLook.axisTilt) * rotationY(spin)
@@ -117,23 +138,50 @@ public final class OrbRenderer {
         // after the app has been running for days.
         let warbleTime = Float(time.truncatingRemainder(dividingBy: 3600))
 
+        // Spikes are only evaluated within this reach of their axis: their
+        // widest body, with every width multiplier at its maximum.
+        let widestSpike = OrbLook.spikeWidth * (1 + OrbLook.spikeWidthVariation)
+            * (1 + OrbLook.spikeWidthBreath) * (1 + OrbLook.flankRingAmount)
+        let spikeReachCos = cos(min(2.5 * widestSpike, .pi))
+
         return OrbUniforms(
             model: model,
             projection: projection,
             spike: [OrbLook.spikeHeight, OrbLook.spikeWidth, OrbLook.spikeTipNarrowness, OrbLook.spikeTipShare],
+            flankRing: [
+                spikeReachCos, OrbLook.flankRingAmount, 2 * .pi / OrbLook.flankRingLength,
+                wavePhase(time: time, speed: OrbLook.flankRingSpeed, length: OrbLook.flankRingLength),
+            ],
             warble: [OrbLook.warbleAmplitude, OrbLook.warbleSpeed, OrbLook.warbleScale, warbleTime],
+            warbleDetail: [
+                Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, OrbLook.warbleGain,
+                OrbLook.warbleOctaveSpeedup,
+            ],
+            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(waveSourceCount), 0],
+            wave: [
+                OrbLook.waveAmplitude, 2 * .pi / OrbLook.waveLength,
+                wavePhase(time: time, speed: OrbLook.waveSpeed, length: OrbLook.waveLength), 0,
+            ],
             material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, Float(spikeCount)],
             color: SIMD4<Float>(OrbLook.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0)
         )
     }
+
+    /// Phase, in 0..<2π, of a wave with crests `length` apart travelling at
+    /// `speed`. Worked out in double and wrapped, so the wave never jumps
+    /// however long the app runs.
+    static func wavePhase(time: Double, speed: Float, length: Float) -> Float {
+        let cycles = time * Double(speed) / Double(length)
+        return Float((cycles - cycles.rounded(.down)) * 2 * .pi)
+    }
 }
 
 // MARK: - Spike motion
 
-/// One spike's resting direction plus the fixed random phases that make it
-/// swell and sway on its own rhythm, so the orb moves like liquid rather than
-/// pulsing in lockstep.
+/// One spike's resting direction, its fixed size and lean, and the fixed
+/// random phases that make it swell, sway and wobble on its own rhythm, so the
+/// orb moves like liquid rather than pulsing in lockstep.
 struct SpikeBase {
     var direction: SIMD3<Float>
     /// Two tangent axes to sway along.
@@ -141,28 +189,92 @@ struct SpikeBase {
     var tangentB: SIMD3<Float>
     var phases: SIMD4<Float>
     var rates: SIMD4<Float>
+    /// Phases and rates for width breathing (x) and tip wobble (y, z).
+    var tipPhases: SIMD4<Float>
+    var tipRates: SIMD4<Float>
+    /// Fixed multipliers on the average height and width.
+    var heightScale: Float
+    var widthScale: Float
+    /// Fixed tangent offset of the tip from the body's axis, in radians.
+    var lean: SIMD3<Float>
 
     static func make(count: Int) -> [SpikeBase] {
         var rng = SplitMix64(seed: 0x0_11_C1D)
+        func signed4() -> SIMD4<Float> {
+            SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned())
+        }
         return OrbMesh.spikeDirections(count: count).map { d in
             let helper: SIMD3<Float> = abs(d.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
             let a = simd_normalize(simd_cross(d, helper))
             let b = simd_cross(d, a)
-            let phases = SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * .pi
+            let phases = signed4() * .pi
             // Rates between 0.6x and 1.4x, so no two spikes stay in step.
-            let rates = SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * 0.4 + 1
-            return SpikeBase(direction: d, tangentA: a, tangentB: b, phases: phases, rates: rates)
+            let rates = signed4() * 0.4 + 1
+            let tipPhases = signed4() * .pi
+            let tipRates = signed4() * 0.4 + 1
+            let heightScale = 1 + OrbLook.spikeHeightVariation * rng.nextSigned()
+            let widthScale = 1 + OrbLook.spikeWidthVariation * rng.nextSigned()
+            let leanAngle = rng.nextSigned() * .pi
+            let lean = (a * cos(leanAngle) + b * sin(leanAngle)) * OrbLook.spikeTipLean
+            return SpikeBase(
+                direction: d, tangentA: a, tangentB: b, phases: phases, rates: rates,
+                tipPhases: tipPhases, tipRates: tipRates,
+                heightScale: heightScale, widthScale: widthScale, lean: lean)
         }
     }
 
-    /// Direction (xyz) and height multiplier (w) at `time`.
-    func state(at time: Double) -> SIMD4<Float> {
+    /// At `time`: the body's direction (xyz) and height multiplier (w), and the
+    /// tip's direction (xyz) and the spike's width multiplier (w).
+    func state(at time: Double) -> (body: SIMD4<Float>, tip: SIMD4<Float>) {
         // Wrap time so the sines keep full float precision on long runs.
         let t = Float(time.truncatingRemainder(dividingBy: 10_000)) * OrbLook.spikeMotionSpeed
         let x = rates * t + phases
         let swell = 1 + OrbLook.spikePulse * 0.5 * (sin(x.x) + sin(x.y * 1.7))
         let sway = (tangentA * sin(x.z) + tangentB * sin(x.w * 1.3)) * OrbLook.spikeSway
-        return SIMD4<Float>(simd_normalize(direction + sway), max(swell, 0))
+        let bodyDirection = simd_normalize(direction + sway)
+
+        let y = tipRates * t + tipPhases
+        let width = widthScale * (1 + OrbLook.spikeWidthBreath * sin(y.x))
+        let wobble = (tangentA * sin(y.y * 1.1) + tangentB * sin(y.z * 0.8)) * OrbLook.spikeTipWobble
+        let tipDirection = simd_normalize(bodyDirection + lean + wobble)
+
+        return (SIMD4<Float>(bodyDirection, heightScale * max(swell, 0)), SIMD4<Float>(tipDirection, width))
+    }
+}
+
+// MARK: - Travelling waves
+
+/// A point the travelling waves spread from. It wanders slowly around its own
+/// fixed axis, so the rings never settle into a pattern.
+struct WaveSource {
+    var direction: SIMD3<Float>
+    var axis: SIMD3<Float>
+    /// How fast this source wanders, as a multiple of `waveSourceDrift`.
+    var rate: Float
+    /// Fixed offset added to the wave phase, so sources don't crest together.
+    var phase: Float
+
+    static func make(count: Int) -> [WaveSource] {
+        var rng = SplitMix64(seed: 0x0_0A_7E5)
+        func unit() -> SIMD3<Float> {
+            simd_normalize(SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) + [0, 0, 1e-3])
+        }
+        return (0..<count).map { _ in
+            let direction = unit(), axis = unit()
+            // Rates between 0.6x and 1.4x.
+            let rate = 1 + 0.4 * rng.nextSigned()
+            return WaveSource(direction: direction, axis: axis, rate: rate, phase: rng.nextSigned() * .pi)
+        }
+    }
+
+    /// Direction (xyz) and phase offset (w) at `time`.
+    func state(at time: Double) -> SIMD4<Float> {
+        let turns = time * Double(OrbLook.waveSourceDrift * rate) / (2 * .pi)
+        let angle = Float((turns - turns.rounded(.down)) * 2 * .pi)
+        // Rodrigues' rotation of `direction` around `axis`.
+        let k = axis, v = direction
+        let rotated = v * cos(angle) + simd_cross(k, v) * sin(angle) + k * simd_dot(k, v) * (1 - cos(angle))
+        return SIMD4<Float>(simd_normalize(rotated), phase)
     }
 }
 

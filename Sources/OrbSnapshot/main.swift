@@ -1,9 +1,11 @@
 // Renders one frame of the orb offscreen and writes it as a PNG with a
 // transparent background, so look changes can be compared side by side.
 //
-//     swift run OrbSnapshot docs/look/after-t0.png 0 720
+//     swift run -c release OrbSnapshot docs/look/after-t0.png 0 720 [frames]
 //
-// Arguments: output path, time in seconds (default 0), side in pixels (default 720).
+// Arguments: output path, time in seconds (default 0), side in pixels (default
+// 720). With a frame count, it also times that many frames on the GPU and
+// prints the average, to check a look change against the all-day budget.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -49,3 +51,34 @@ guard CGImageDestinationFinalize(destination) else {
     exit(1)
 }
 print("wrote \(outPath) (\(side)x\(side), t=\(time)s)")
+
+if args.count > 4, let frames = Int(args[4]), frames > 0 {
+    let color = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm, width: side, height: side, mipmapped: false)
+    color.usage = [.renderTarget]
+    color.storageMode = .private
+    let depth = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .depth32Float, width: side, height: side, mipmapped: false)
+    depth.usage = [.renderTarget]
+    depth.storageMode = .private
+    guard let colorTexture = device.makeTexture(descriptor: color),
+          let depthTexture = device.makeTexture(descriptor: depth),
+          let queue = device.makeCommandQueue()
+    else { exit(1) }
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = colorTexture
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+    pass.depthAttachment.texture = depthTexture
+    pass.depthAttachment.loadAction = .clear
+    pass.depthAttachment.storeAction = .dontCare
+    var gpuSeconds = 0.0
+    for frame in 0..<frames {
+        guard let commandBuffer = queue.makeCommandBuffer() else { exit(1) }
+        renderer.encode(into: commandBuffer, pass: pass, time: time + Double(frame) / 30, aspect: 1)
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        gpuSeconds += commandBuffer.gpuEndTime - commandBuffer.gpuStartTime
+    }
+    print(String(format: "GPU: %.3f ms per frame over %d frames", gpuSeconds / Double(frames) * 1000, frames))
+}

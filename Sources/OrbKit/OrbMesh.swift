@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// Geometry the orb is built from. The vertex shader displaces these unit
@@ -41,20 +42,38 @@ public enum OrbMesh {
     }
 
     /// `count` spike directions spread over the sphere on a Fibonacci spiral,
-    /// nudged by a fixed pseudo-random jitter so the orb looks grown rather
-    /// than machined. Deterministic: the same count always gives the same orb.
-    public static func spikeDirections(count: Int, jitter: Float = 0.12) -> [SIMD3<Float>] {
+    /// each pushed well off its spiral spot by a fixed pseudo-random jitter so
+    /// the orb looks grown rather than machined. A nudge that would land within
+    /// `minSeparation` radians of an earlier spike is retried smaller, so
+    /// spikes never stack. Deterministic: the same count always gives the
+    /// same orb.
+    public static func spikeDirections(
+        count: Int,
+        jitter: Float = OrbLook.spikeJitter,
+        minSeparation: Float = OrbLook.spikeMinSeparation
+    ) -> [SIMD3<Float>] {
         guard count > 0 else { return [] }
         var rng = SplitMix64(seed: 0x0_5EED_0F_0B)
         let golden: Float = .pi * (3 - Float(5).squareRoot())
+        let maxDot = cos(minSeparation)
+        let attempts = 16
         var directions: [SIMD3<Float>] = []
         for i in 0..<count {
             let y: Float = 1 - 2 * (Float(i) + 0.5) / Float(count)
             let r: Float = (1 - y * y).squareRoot()
             let phi: Float = golden * Float(i)
             let base = SIMD3<Float>(cos(phi) * r, y, sin(phi) * r)
-            let nudge = SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * jitter
-            directions.append(simd_normalize(base + nudge))
+            var chosen = base
+            for attempt in 0..<attempts {
+                let scale = jitter * (1 - Float(attempt) / Float(attempts))
+                let nudge = SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * scale
+                let candidate = simd_normalize(base + nudge)
+                if directions.allSatisfy({ simd_dot($0, candidate) < maxDot }) {
+                    chosen = candidate
+                    break
+                }
+            }
+            directions.append(chosen)
         }
         return directions
     }
