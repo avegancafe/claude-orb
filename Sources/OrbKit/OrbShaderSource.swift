@@ -19,6 +19,8 @@ struct Uniforms {
     float4 flow;          // x warble warp, y flank warp, z drop count, w flank ring reach
     float4 drop;          // x ring wavenumber
     float4 marks;         // x mark count, y valley ripple wavenumber, z peak width, w valley width
+    float4 pin;           // rgb pin colour
+    float4 hover;         // x hover ring count, y ring half-width
     float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
@@ -32,6 +34,10 @@ struct Uniforms {
 // Buffer 3 ("marks") holds three entries per mark: anchor (xyz) and peak
 // height (w); peak tip direction (xyz) and valley depth (w); valley ripple
 // height (x), ripple phase (y) and how strongly it clears spikes (z).
+//
+// Buffer 4 ("hover") holds two entries per hover ring: origin (xyz) and ring
+// radius (w); ring height (x). Buffer 5 ("pins") holds one entry per pin:
+// anchor (xyz) and the stem's base along it (w).
 
 struct VertexOut {
     float4 position [[position]];
@@ -150,21 +156,23 @@ static float dropField(float3 p, constant Uniforms &U, constant float4 *shape) {
 }
 
 // Marks: each session's peak in the middle of its valley. Returns the height
-// they add (x) and how much of the spikes they leave standing (y, 0...1): a
+// they add (x), how much of the spikes they leave standing (y, 0...1): a
 // mark clears the spikes out of its valley so its peak reads as a mark, not
-// as one more spike.
+// as one more spike; and how much of the hover ripple they let through (z,
+// 0...1): none across the valley, so the pointer never moves a mark.
 //
 // A working valley ripples with rings spreading from its centre. A waiting
 // peak's twitch is already in its height and tip direction (worked out on
 // the CPU).
 // PROVISIONAL: "How do sessions shape the terrain?"
-static float2 markField(float3 p, constant Uniforms &U, constant float4 *marks) {
+static float3 markField(float3 p, constant Uniforms &U, constant float4 *marks) {
     uint count = uint(U.marks.x);
     float peakWidth = U.marks.z;
     float valleyWidth = U.marks.w;
     float reachCos = cos(min(2.5 * valleyWidth, 3.14159));
     float height = 0.0;
     float keep = 1.0;
+    float hoverKeep = 1.0;
     for (uint i = 0; i < count; i++) {
         float4 m0 = marks[3 * i];
         float4 m1 = marks[3 * i + 1];
@@ -186,33 +194,58 @@ static float2 markField(float3 p, constant Uniforms &U, constant float4 *marks) 
 
         height += peak - m1.w * valleyShape + ripple;
         keep *= 1.0 - m2.z * valleyShape;
+        float present = saturate(max(m0.w, m1.w) * 50.0);  // any mark at all, however eroded
+        hoverKeep *= 1.0 - present * smoothstep(1.6 * valleyWidth, 0.9 * valleyWidth, a);
     }
-    return float2(height, keep);
+    return float3(height, keep, hoverKeep);
+}
+
+// Hover ripple: a single crisp ring (one crest between two shallow troughs)
+// racing out from under the pointer. Unlike a working valley's fine, steady
+// rings it is one pulse at a time, wide-ranging and fast.
+static float hoverField(float3 p, constant Uniforms &U, constant float4 *hover) {
+    uint count = uint(U.hover.x);
+    float total = 0.0;
+    for (uint i = 0; i < count; i++) {
+        float4 h0 = hover[2 * i];
+        float height = hover[2 * i + 1].x;
+        float d = acos(clamp(dot(p, h0.xyz), -1.0, 1.0));
+        float x = (d - h0.w) / U.hover.y;
+        if (abs(x) > 3.0) { continue; }
+        float nearCentre = 1.0 - exp(-(d * d) / 0.01);
+        total += height * (1.0 - 2.0 * x * x) * exp(-x * x) * nearCentre;
+    }
+    return total;
 }
 
 // Distance from the centre to the surface along unit direction p: the core
 // sphere plus one term per kind of shape.
-static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape, constant float4 *marks) {
+static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape, constant float4 *marks,
+                           constant float4 *hover) {
     float3 flow = flowField(p, U);
     float3 spikeP = normalize(p + U.flow.y * flow);
-    float2 mark = markField(p, U, marks);
+    float3 mark = markField(p, U, marks);
     return 1.0
          + mark.y * U.spike.x * spikeField(spikeP, U, shape)
          + U.warble.x * warbleField(p, flow, U)
          + dropField(p, U, shape)
-         + mark.x;
+         + mark.x
+         // The hover ripple moves only the bare surface: marks' valleys keep it out.
+         + mark.z * hoverField(p, U, hover);
 }
 
-static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape, constant float4 *marks) {
+static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape, constant float4 *marks,
+                           constant float4 *hover) {
     float3 p = normalize(dir);
-    return p * surfaceRadius(p, U, shape, marks);
+    return p * surfaceRadius(p, U, shape, marks, hover);
 }
 
 vertex VertexOut orb_vertex(uint vid [[vertex_id]],
                             const device packed_float3 *positions [[buffer(0)]],
                             constant Uniforms &U [[buffer(1)]],
                             constant float4 *shape [[buffer(2)]],
-                            constant float4 *marks [[buffer(3)]]) {
+                            constant float4 *marks [[buffer(3)]],
+                            constant float4 *hover [[buffer(4)]]) {
     float3 p = normalize(float3(positions[vid]));
 
     // Recompute the normal from the displaced surface by finite differences,
@@ -221,9 +254,9 @@ vertex VertexOut orb_vertex(uint vid [[vertex_id]],
     float3 t1 = normalize(cross(p, helper));
     float3 t2 = cross(p, t1);
     const float e = 0.003;
-    float3 p0 = surfacePoint(p, U, shape, marks);
-    float3 pa = surfacePoint(p + e * t1, U, shape, marks);
-    float3 pb = surfacePoint(p + e * t2, U, shape, marks);
+    float3 p0 = surfacePoint(p, U, shape, marks, hover);
+    float3 pa = surfacePoint(p + e * t1, U, shape, marks, hover);
+    float3 pb = surfacePoint(p + e * t2, U, shape, marks, hover);
     float3 n = normalize(cross(pa - p0, pb - p0));
     if (dot(n, p) < 0.0) { n = -n; }
 
@@ -256,6 +289,46 @@ fragment float4 orb_fragment(VertexOut in [[stage_in]],
     float spec = pow(saturate(dot(n, h)), shininess) * specStrength * saturate(dot(n, l));
 
     // Premultiplied alpha; the orb itself is fully opaque.
+    return float4(saturate(diffuse + spec), 1.0);
+}
+
+// Pins: solid, never warbled. Each instance stands on its anchor at the
+// peak's height and rides only the orb's spin.
+struct PinVertex {
+    packed_float3 position;  // stem along +y from the pin's foot
+    packed_float3 normal;
+};
+
+vertex VertexOut pin_vertex(uint vid [[vertex_id]],
+                            uint iid [[instance_id]],
+                            const device PinVertex *vertices [[buffer(0)]],
+                            constant Uniforms &U [[buffer(1)]],
+                            constant float4 *pins [[buffer(5)]]) {
+    float4 pin = pins[iid];
+    float3 up = normalize(pin.xyz);
+    float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 t1 = normalize(cross(up, helper));
+    float3 t2 = cross(up, t1);
+    float3 local = float3(vertices[vid].position);
+    float3 localNormal = float3(vertices[vid].normal);
+    float3 p = up * (pin.w + local.y) + t1 * local.x + t2 * local.z;
+    float3 n = t1 * localNormal.x + up * localNormal.y + t2 * localNormal.z;
+
+    VertexOut out;
+    out.position = U.projection * (U.model * float4(p, 1.0));
+    out.normal = (U.model * float4(n, 0.0)).xyz;
+    return out;
+}
+
+fragment float4 pin_fragment(VertexOut in [[stage_in]],
+                             constant Uniforms &U [[buffer(1)]]) {
+    float3 n = normalize(in.normal);
+    float3 l = normalize(U.lightDir.xyz);
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
+    float wrap = saturate((dot(n, l) + 0.3) / 1.3);
+    float3 base = U.pin.rgb;
+    float3 diffuse = base * (0.45 + 0.55 * wrap);
+    float spec = pow(saturate(dot(n, h)), 24.0) * 0.25;
     return float4(saturate(diffuse + spec), 1.0);
 }
 """#

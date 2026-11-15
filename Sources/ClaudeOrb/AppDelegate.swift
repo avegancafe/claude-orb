@@ -8,8 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Held strongly: a released status item disappears from the menu bar.
     private var statusItem: NSStatusItem!
     private let eventLogger = EventLogger()
-    /// The peek. Pins will open it once the renderer draws them; for now the
-    /// debug menu can.
+    /// The peek. A click on a waiting session's pin opens it (so can the
+    /// debug menu).
     let peek = PeekController()
     /// Shows the debug menu items. Set `CLAUDE_ORB_DEBUG=1` to get them.
     private let debugMenu = ProcessInfo.processInfo.environment["CLAUDE_ORB_DEBUG"] == "1"
@@ -43,6 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         peek.onOpenChanged = { [weak self] isOpen in self?.orbView.pausesRotation = isOpen }
         eventLogger.onSessionsChanged = { [weak self] store in self?.peek.sessionsChanged(store) }
+        orbView.onPinClicked = { [weak self] sessionID, rect in
+            guard let self, let session = self.eventLogger.store.sessions[sessionID] else { return }
+            self.peek.show(session: session, at: rect, in: self.orbView)
+        }
 
         setUpStatusItem()
 
