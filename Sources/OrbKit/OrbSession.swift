@@ -19,6 +19,11 @@ public struct OrbSession: Equatable, Sendable {
     public var startedAt: Date
     /// When the latest event for this session (or one of its subagents) was seen.
     public var lastEventAt: Date
+    /// The same moment as orb-hook recorded it, in nanoseconds since 1970.
+    /// Kept apart from `lastEventAt` because a `Date` can't hold nanoseconds
+    /// at today's timestamps. After a load from history, events at or before
+    /// it are already counted (see `SessionStore.seed(from:)`).
+    public var lastEventNanos: UInt64 = 0
     /// Set by SessionEnd; cleared if the session is resumed.
     public var endedAt: Date?
     public var liveState: LiveState
