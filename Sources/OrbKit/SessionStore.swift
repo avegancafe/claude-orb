@@ -18,6 +18,9 @@ public struct SessionStore: Equatable, Sendable {
     public static let workPerPrompt: TimeInterval = 1
     /// Work credited per finished tool call that has no `duration_ms`.
     public static let workPerToolWithoutDuration: TimeInterval = 1
+    /// A session silent this long has ended, even without a SessionEnd or a
+    /// gone process (a safety net, e.g. for a session with no known process).
+    public static let silenceLimit: TimeInterval = 6 * 3600
     /// How many recent work event times a session keeps, for its tower's pull.
     public static let workTimesKept = 8
 
@@ -47,12 +50,37 @@ public struct SessionStore: Equatable, Sendable {
 
     /// Ends working sessions that have been silent for `workingTimeout`.
     @discardableResult
-    public mutating func tick(now: Date) -> [LiveStateChange] {
+    /// Brings live states up to `now`: a working session gone quiet goes
+    /// done, and a session that has ended without saying so is ended (its
+    /// `claude` process is gone, by `isRunning`, or it's been silent for
+    /// `silenceLimit`). Returns the live-state changes.
+    public mutating func tick(
+        now: Date, isRunning: (Int32) -> Bool = { _ in true }
+    ) -> [LiveStateChange] {
         var changes: [LiveStateChange] = []
         for id in sessions.keys.sorted() {
             if let change = expire(id, at: now) { changes.append(change) }
+            if let change = endIfGone(id, at: now, isRunning: isRunning) { changes.append(change) }
         }
         return changes
+    }
+
+    /// Ends a session whose process has gone or that has been silent too long.
+    private mutating func endIfGone(
+        _ id: String, at now: Date, isRunning: (Int32) -> Bool
+    ) -> LiveStateChange? {
+        guard var session = sessions[id], session.endedAt == nil else { return nil }
+        let silentUntil = session.lastEventAt.addingTimeInterval(Self.silenceLimit)
+        let processGone = session.parentPID > 0 && !isRunning(session.parentPID)
+        guard processGone || now >= silentUntil else { return nil }
+        let at = processGone ? now : silentUntil
+        let before = session.liveState
+        session.endedAt = at
+        session.liveState = .done
+        session.waitingSince = nil
+        session.waitingReason = nil
+        sessions[id] = session
+        return before == .done ? nil : LiveStateChange(sessionID: id, from: before, to: .done, at: at)
     }
 
     // MARK: - Rules

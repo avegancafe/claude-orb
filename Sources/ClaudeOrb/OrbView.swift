@@ -9,7 +9,9 @@ final class OrbView: MTKView, MTKViewDelegate {
     var onMoved: (() -> Void)?
     /// The marks to draw at a moment. Polled about once a second: erosion is
     /// slow, and a live-state change showing up within a second is plenty.
-    var markSource: ((Date) -> [Mark])?
+    /// Nil until the sessions are ready (replayed, and ended ones found).
+    var markSource: ((Date) -> [Mark]?)?
+    private var hasMarks = false
     private var lastMarkRefresh: CFTimeInterval = -.infinity
     private static let markRefreshInterval: CFTimeInterval = 1
 
@@ -98,7 +100,13 @@ final class OrbView: MTKView, MTKViewDelegate {
         updateClickThrough()
         let now = CACurrentMediaTime()
         if let markSource, now - lastMarkRefresh >= Self.markRefreshInterval {
-            renderer.marks = markSource(Date())
+            if let marks = markSource(Date()) {
+                // The first marks start the fluid at rest: sessions already
+                // open stand still rather than all rising at once.
+                if !hasMarks { renderer.fluid.restart() }
+                hasMarks = true
+                renderer.marks = marks
+            }
             lastMarkRefresh = now
             needsPose = true
         }

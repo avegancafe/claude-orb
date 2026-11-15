@@ -36,7 +36,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         orbView.onMoved = { [weak self] in self?.savePlacement() }
         let erosionScale = OrbMarks.erosionScale()
         orbView.markSource = { [eventLogger] now in
-            OrbMarks.marks(from: eventLogger.store.sessions.values, now: now, erosionScale: erosionScale)
+            guard eventLogger.isReady else { return nil }
+            return OrbMarks.marks(from: eventLogger.store.sessions.values, now: now, erosionScale: erosionScale)
         }
         panel.contentView = orbView
         panel.orderFrontRegardless()

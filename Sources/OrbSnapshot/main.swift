@@ -146,6 +146,7 @@ func demoSessionMarks(at time: Double) -> [Mark] {
         s.liveState = state
         s.questionCount = questions
         s.workSeconds = workMinutes * 60
+        if state == .done { s.endedAt = s.lastEventAt }
         return s
     }
     let sessions = [
@@ -161,13 +162,13 @@ func demoSessionMarks(at time: Double) -> [Mark] {
 
 /// A session's mark facing the viewer along `view` at `time`, after `minutes` of work.
 func scenarioMark(
-    _ id: String, view: SIMD3<Float>, at time: Double, state: LiveState, minutes: Double,
+    _ id: String, view: SIMD3<Float>, at time: Double, state: LiveState, ended: Bool = false, minutes: Double,
     questions: [Double] = [], work: [Double] = []
 ) -> Mark {
     Mark(
         anchor: OrbRenderer.objectDirection(forView: view, time: time),
         pull: OrbMarks.pull(workSeconds: minutes * 60), valley: OrbMarks.valley(workSeconds: minutes * 60),
-        liveState: state, phase: Float(id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 97) / 97 * 2 * .pi,
+        liveState: state, ended: ended, phase: Float(id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 97) / 97 * 2 * .pi,
         questionTimes: questions, workTimes: work, sessionID: id)
 }
 
@@ -181,8 +182,9 @@ func play(_ renderer: OrbRenderer, from start: Double, to end: Double, marks: (D
     }
 }
 
-/// Three magnets appear 2.4 s before `time`: two working (work arriving
-/// every 1.2 s) and one waiting, yanked by its question 1.1 s in.
+/// Four magnets appear 2.4 s before `time`: two working (work arriving
+/// every 1.2 s), one waiting (yanked by its question 1.1 s in), and one done
+/// with its turn, standing quietly; plus an ended session's valley.
 func playTowers(_ renderer: OrbRenderer, until time: Double) {
     let start = time - 2.4
     renderer.fluid.advance(to: start, marks: [])
@@ -194,7 +196,8 @@ func playTowers(_ renderer: OrbRenderer, until time: Double) {
             scenarioMark(
                 "towers-c", view: [-0.15, 0.62, 0.77], at: time, state: .waiting, minutes: 20,
                 questions: [start + 1.1]),
-            scenarioMark("towers-d", view: [0.3, -0.7, 0.65], at: time, state: .done, minutes: 90),
+            scenarioMark("towers-d", view: [0.3, -0.7, 0.65], at: time, state: .done, ended: true, minutes: 90),
+            scenarioMark("towers-e", view: [0.8, 0.1, 0.55], at: time, state: .done, minutes: 15),
         ]
     }
 }
@@ -205,6 +208,6 @@ func playSnapBack(_ renderer: OrbRenderer, until time: Double) {
     let view: SIMD3<Float> = [0.35, 0.25, 0.9]
     renderer.fluid.advance(to: end - 2, marks: [scenarioMark("snap", view: view, at: time, state: .working, minutes: 60)])
     play(renderer, from: end - 2, to: time) { t in
-        [scenarioMark("snap", view: view, at: time, state: t < end ? .working : .done, minutes: 60)]
+        [scenarioMark("snap", view: view, at: time, state: t < end ? .working : .done, ended: t >= end, minutes: 60)]
     }
 }

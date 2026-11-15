@@ -29,6 +29,9 @@ final class EventLogger {
     var onSessionsChanged: ((SessionStore) -> Void)?
     private var replayedCount = 0
     private var caughtUp = false
+    /// True once the event file has been replayed and sessions that ended
+    /// while the app was away have been found: the store is ready to draw.
+    private(set) var isReady = false
     /// Ends working sessions that went silent (Esc fires no Stop).
     private var tickTimer: Timer?
     private static let tickInterval: TimeInterval = 10
@@ -53,8 +56,11 @@ final class EventLogger {
             self.caughtUp = true
             self.emit(
                 "Replayed \(self.replayedCount) events from \(self.countsBySession.count) sessions; following new ones")
-            // Sessions replayed from long ago shouldn't still be working.
-            self.changed(!self.store.tick(now: Date()).isEmpty)
+            // Sessions replayed from long ago shouldn't still be working, and
+            // ones whose process has gone have ended (they come back as
+            // valleys, with no snap-back replayed).
+            self.changed(!self.store.tick(now: Date(), isRunning: ProcessTree.isRunning).isEmpty)
+            self.isReady = true
             self.logSessions()
             self.startTicking()
         }
@@ -87,7 +93,7 @@ final class EventLogger {
         guard tickTimer == nil else { return }
         tickTimer = Timer.scheduledTimer(withTimeInterval: Self.tickInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let changes = self.store.tick(now: Date())
+            let changes = self.store.tick(now: Date(), isRunning: ProcessTree.isRunning)
             changes.forEach { self.emit($0.logDescription) }
             self.changed(!changes.isEmpty)
         }

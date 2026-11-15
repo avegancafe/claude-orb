@@ -1,8 +1,8 @@
 import Foundation
 import simd
 
-/// One session's marks as the orb draws them: its magnet (while the session
-/// is ongoing) and the valley its pulling has left, already eroded.
+/// One session's marks as the orb draws them: its magnet (from the session's
+/// start until it ends) and the valley its pulling has left, already eroded.
 ///
 /// A mark only says what the magnet wants: how hard it pulls and when it
 /// was yanked. The tower's actual height, a spring chasing that pull, lives
@@ -17,6 +17,9 @@ public struct Mark: Equatable, Sendable {
     /// radius: the plastic set the pulling has left (see `OrbMarks.valley`).
     public var valley: Float
     public var liveState: LiveState
+    /// Whether the session has ended: closed, its process gone, or silent
+    /// too long. Not the same as done, which only means its turn is over.
+    public var ended: Bool
     /// Fixed per session, so no two towers move in step. 0..<2π.
     public var phase: Float
     /// When the session asked its latest questions, in seconds since the
@@ -32,9 +35,10 @@ public struct Mark: Equatable, Sendable {
     public var sessionID: String
 
     public init(
-        anchor: SIMD3<Float>, pull: Float, valley: Float, liveState: LiveState, phase: Float,
+        anchor: SIMD3<Float>, pull: Float, valley: Float, liveState: LiveState, ended: Bool = false, phase: Float,
         questionTimes: [Double] = [], workTimes: [Double] = [], waitingSince: Double? = nil, sessionID: String = ""
     ) {
+        self.ended = ended
         self.anchor = anchor
         self.pull = pull
         self.valley = valley
@@ -46,19 +50,25 @@ public struct Mark: Equatable, Sendable {
         self.sessionID = sessionID
     }
 
-    /// Whether a magnet is pulling up a tower: while the session is ongoing
-    /// (working or waiting). It vanishes when the session goes done, and the
-    /// tower snaps back.
-    public var hasMagnet: Bool { liveState != .done }
+    /// Whether a magnet is pulling up a tower: while the session is ongoing,
+    /// from its start until it ends, through every turn and the pauses
+    /// between them. When it ends the magnet vanishes and the tower snaps back.
+    public var hasMagnet: Bool { !ended }
 
     /// How hard the magnet pulls at `time` (seconds since the reference date):
-    /// its base pull, fluttering, plus the eased-off extra from recent work.
+    /// its base pull, fluttering (quick while waiting, strong while working,
+    /// gentle between turns), plus the eased-off extra from recent work.
     /// 0 without a magnet.
     public func target(at time: Double) -> Float {
         guard hasMagnet else { return 0 }
-        let flutter = liveState == .waiting
-            ? Flutter(interval: OrbLook.waitingFlutterInterval, amount: OrbLook.waitingFlutterAmount, seed: seed &+ 1)
-            : Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.flutterAmount, seed: seed)
+        let flutter = switch liveState {
+        case .waiting:
+            Flutter(interval: OrbLook.waitingFlutterInterval, amount: OrbLook.waitingFlutterAmount, seed: seed &+ 1)
+        case .working:
+            Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.flutterAmount, seed: seed)
+        case .done:
+            Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.idleFlutterAmount, seed: seed)
+        }
         var bump: Float = 0
         for work in workTimes where work <= time {
             bump += OrbLook.workPullBump * Float(exp(-(time - work) / OrbLook.workPullEase))
@@ -143,7 +153,7 @@ public enum OrbMarks {
     }
 
     /// The marks to draw at `now`: the `limit` most recently active sessions,
-    /// minus done ones whose valleys have eroded away.
+    /// minus ended ones whose valleys have eroded away.
     public static func marks<S: Sequence>(
         from sessions: S, now: Date, erosionScale: Double = 1, limit: Int = OrbLook.maxMarks
     ) -> [Mark] where S.Element == OrbSession {
@@ -151,15 +161,15 @@ public enum OrbMarks {
         return recent.compactMap { session in
             let left = erosion(age: now.timeIntervalSince(session.lastEventAt), scale: erosionScale)
             let valley = valley(workSeconds: session.workSeconds) * left
-            // A live session always shows, so its tower can't vanish with its valley.
-            guard valley / OrbLook.valleyMaxHeight >= OrbLook.markFadeThreshold || session.liveState != .done
-            else { return nil }
+            // An ongoing session always shows, so its tower can't vanish with its valley.
+            let ended = session.endedAt != nil
+            guard valley / OrbLook.valleyMaxHeight >= OrbLook.markFadeThreshold || !ended else { return nil }
             let anchor = SIMD3<Float>(Float(session.anchor.x), Float(session.anchor.y), Float(session.anchor.z))
             let phase = Float(Double(StableHash.fnv1a64(session.id) % 1_000_000) / 1_000_000 * 2 * .pi)
             let waiting = session.liveState == .waiting ? session.waitingSince : nil
             return Mark(
                 anchor: simd_normalize(anchor), pull: pull(workSeconds: session.workSeconds), valley: valley,
-                liveState: session.liveState, phase: phase,
+                liveState: session.liveState, ended: ended, phase: phase,
                 // Older questions and work have long since rung down.
                 questionTimes: session.questionTimes.suffix(4).map(\.timeIntervalSinceReferenceDate),
                 workTimes: session.workTimes.map(\.timeIntervalSinceReferenceDate),

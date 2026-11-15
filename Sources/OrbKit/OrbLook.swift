@@ -125,6 +125,9 @@ public enum OrbLook {
     public static let waitingFlutterInterval: Double = 0.7
     /// Waiting: the size of the quicker flutter, as a fraction of the pull.
     public static let waitingFlutterAmount: Float = 0.12
+    /// Done with its turn (the session still open): the tower stands quietly,
+    /// its magnet fluttering only this much.
+    public static let idleFlutterAmount: Float = 0.04
 
     // MARK: Valleys (what a snap-back leaves behind) and erosion
 

@@ -12,10 +12,12 @@ struct FluidTests {
 
     static let anchor = simd_normalize(SIMD3<Float>(0.3, 0.5, 0.8))
 
-    static func mark(_ state: LiveState, id: String = "a", anchor: SIMD3<Float> = anchor, pull: Float = 0.5,
-                     questions: [Double] = [], work: [Double] = []) -> Mark {
-        Mark(anchor: anchor, pull: pull, valley: 0.04, liveState: state, phase: 0.8, questionTimes: questions,
-             workTimes: work, sessionID: id)
+    /// `ended` defaults to whether the state is done: most tests here want
+    /// a done mark to have ended (its magnet gone).
+    static func mark(_ state: LiveState, ended: Bool? = nil, id: String = "a", anchor: SIMD3<Float> = anchor,
+                     pull: Float = 0.5, questions: [Double] = [], work: [Double] = []) -> Mark {
+        Mark(anchor: anchor, pull: pull, valley: 0.04, liveState: state, ended: ended ?? (state == .done),
+             phase: 0.8, questionTimes: questions, workTimes: work, sessionID: id)
     }
 
     /// The most wave energy seen while stepping from `from` to `to`.
@@ -76,13 +78,16 @@ struct FluidTests {
             for t in stride(from: 0.1, through: 3, by: 0.1) { fluid.advance(to: t, marks: [mark]) }
             return Self.peakEnergy(fluid, from: 3.1, to: 6, marks: [change(mark)])
         }
-        let snapBack = run { var m = $0; m.liveState = .done; return m }
+        let snapBack = run { var m = $0; m.liveState = .done; m.ended = true; return m }
+        let turnDone = run { var m = $0; m.liveState = .done; return m }
         let work = run { var m = $0; m.workTimes = [3.05]; return m }
         let question = run { var m = $0; m.questionTimes = [3.05]; return m }
         #expect(work > 0 && question > 0)
         #expect(snapBack > 3 * work, "snap-back \(snapBack), work event \(work)")
         #expect(snapBack > question, "snap-back \(snapBack), question \(question)")
         #expect(question > work)
+        // Finishing a turn isn't ending: the tower stays, so far less moves.
+        #expect(snapBack > 10 * turnDone, "snap-back \(snapBack), end of turn \(turnDone)")
     }
 
     @Test func aSnapBackDipsPastTheSurfaceAndSettlesFlat() {
@@ -90,6 +95,7 @@ struct FluidTests {
         var mark = Self.mark(.working)
         fluid.advance(to: 0, marks: [mark])
         mark.liveState = .done
+        mark.ended = true
         var heights: [Float] = []
         for t in stride(from: 1.0 / 60, through: 5, by: 1.0 / 60) {
             fluid.advance(to: t, marks: [mark])
@@ -117,6 +123,7 @@ struct FluidTests {
         let standing = fluid.towerHeight("short")
         #expect(standing > 0.2)
         session.liveState = .done
+        session.endedAt = Date(timeIntervalSinceReferenceDate: 1002)
         #expect(marks(1002).isEmpty, "the test needs the mark to drop out")
         var lowest: Float = 1, energy = 0.0
         for t in stride(from: 1002.0 + 1.0 / 60, through: 1004, by: 1.0 / 60) {
@@ -130,6 +137,21 @@ struct FluidTests {
         // Once it has settled, it's forgotten.
         for t in stride(from: 1004.0, through: 1012, by: 0.5) { fluid.advance(to: t, marks: marks(t)) }
         #expect(fluid.lingeringMarks.isEmpty)
+    }
+
+    @Test func betweenTurnsTheTowerStandsQuietly() {
+        // Done with its turn but still open: the magnet stays, fluttering
+        // gently, so the tower keeps standing near its pull.
+        let fluid = Self.fluid()
+        let mark = Self.mark(.done, ended: false)
+        fluid.advance(to: 0, marks: [mark])
+        var heights: [Float] = []
+        for t in stride(from: 0.25, through: 30, by: 0.25) {
+            fluid.advance(to: t, marks: [mark])
+            heights.append(fluid.towerHeight("a"))
+        }
+        let pull = mark.pull
+        for h in heights { #expect(abs(h - pull) <= pull * OrbLook.idleFlutterAmount * 2.5 + 1e-3) }
     }
 
     @Test func itStaysStableOverALongBusyRun() {
@@ -201,6 +223,7 @@ struct FluidTests {
         session.workSeconds = 1800
         session.lastEventAt = now
         session.liveState = .done
+        session.endedAt = now
         let mark = try #require(OrbMarks.marks(from: [session], now: now).first)
         #expect(mark.valley > 0)
         #expect(mark.valley < mark.pull / 2)
