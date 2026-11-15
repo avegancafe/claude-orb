@@ -205,6 +205,17 @@ struct SessionStoreTests {
         #expect(session.lastEventAt == Self.date(5))
     }
 
+    @Test func aSubagentsQuestionDoesntMakeItsParentWait() throws {
+        var store = SessionStore()
+        store.apply(event("UserPromptSubmit", at: 0))
+        store.apply(event("PreToolUse", "AskUserQuestion", at: 1, questions: ["Which file?"], agent: "a1"))
+        let session = try #require(store.sessions["s1"])
+        #expect(session.liveState == .working)
+        #expect(session.waitingSince == nil)
+        #expect(session.questionCount == 0)
+        #expect(session.lastQuestion == nil)
+    }
+
     @Test func subagentWorkWakesAStillSession() {
         // The parent went still while its subagent ran a long tool.
         var store = SessionStore()
