@@ -93,6 +93,9 @@ public final class OrbRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
+        // A tip that ever pokes past the depth range gets flattened instead
+        // of cut open into a hole.
+        encoder.setDepthClipMode(.clamp)
         encoder.setVertexBuffer(positionBuffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.setVertexBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
@@ -157,7 +160,7 @@ public final class OrbRenderer {
                 Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, OrbLook.warbleGain,
                 OrbLook.warbleOctaveSpeedup,
             ],
-            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(waveSourceCount), 0],
+            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(waveSourceCount), OrbLook.flankRingReach],
             wave: [
                 OrbLook.waveAmplitude, 2 * .pi / OrbLook.waveLength,
                 wavePhase(time: time, speed: OrbLook.waveSpeed, length: OrbLook.waveLength), 0,
