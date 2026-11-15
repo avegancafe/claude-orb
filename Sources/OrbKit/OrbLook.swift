@@ -44,77 +44,180 @@ public enum OrbLook {
     /// Fresnel falloff: higher keeps the rim to a thinner band at the edge.
     public static let navyRimPower: Float = 2.5
 
-    // MARK: Jelly theme (a candy/claymation gummy)
+    // MARK: Jelly theme (see-through red jello with chunks suspended in it)
 
-    // A sour green-apple gummy: saturated, nothing like the other themes, and
-    // the red pin's complement, so a waiting pin pops off it. Every tone is
-    // the one green darkened or lifted towards white, so its hue never moves.
+    // A bowl's worth of red jello, see-through: the desktop shows through it,
+    // tinted red. Light passing through is absorbed along its path
+    // (Beer-Lambert), so thin edges are nearly clear and bright while the
+    // thick middle, and a tower seen end on, are a deep red. A few chunks of
+    // firmer gelatin hang inside, lagging the body like masses on springs.
+    // Every tone is the one red absorbed more or less and lit, so its hue
+    // holds; the room's reflection and the highlight are light, not colour.
 
-    /// The gummy's only colour, sour green apple (#78D62E).
-    public static let jellyColor = SIMD3<Float>(120, 214, 46) / 255
-    /// Light levels where each band after the first begins, rising. The
-    /// light already holds the translucency: thin edges glow, the core is deep.
-    public static let jellyBandThresholds: [Float] = [0.42, 0.66, 0.9]
-    /// Each band as a multiplier on the colour, darkest (the thick core) first.
-    public static let jellyBandTones: [Float] = [0.5, 0.7, 0.86, 1.0]
-    /// How far the brightest band (light glowing through a thin edge) is
-    /// lifted towards white.
-    public static let jellyGlowLift: Float = 0.4
-    /// Half-width of band edges, in pixels' worth of change: posterized, but
-    /// soft like a gummy, not hard like Cel.
-    public static let jellyBandSoftness: Float = 1.6
-    /// Wrap lighting: how far light bleeds round past the terminator, as
-    /// light does through jelly.
+    /// The jello's only colour, a classic cherry-gelatin crimson (#C8102E):
+    /// the light one reference path through it lets through. It leans to the
+    /// blue side of red (hue 350°), away from the Anthropic-red pin (#C8402A,
+    /// which leans orange at 9°), so a pin standing on it still reads as a
+    /// different red.
+    public static let jellyColor = SIMD3<Float>(200, 16, 46) / 255
+    /// Optical density: reference paths of absorption per core radius
+    /// travelled. Straight through the middle (two radii) lets through
+    /// `jellyColor` raised to twice this.
+    public static let jellyAbsorption: Float = 0.85
+    /// How see-through the jello is drawn, 0...1. The window can only dim
+    /// what's behind it, by one alpha for all three channels, never filter
+    /// it; so alpha is how much the jello dims green and blue (0, the
+    /// physical answer, which hides the desktop behind the red middle)
+    /// blended towards how much it dims light overall (1, which lets the
+    /// desktop show through but redder).
+    public static let jellySeeThrough: Float = 0.7
+    /// The red the jello lets through, past what the alpha already lets
+    /// through, is added as light, as if over a backdrop this bright (0...1).
+    public static let jellyBackdropLevel: Float = 0.55
+    /// Light scattered inside: the jello glows its own colour, more where
+    /// it absorbs more, lit by the key light wrapped far round...
+    public static let jellyScatter: Float = 0.55
+    /// ...this far past the terminator, as light does through jelly.
     public static let jellyWrap: Float = 0.6
-    /// Glow at thin, grazing edges, where light passes through.
-    public static let jellyGlowStrength: Float = 0.35
-    /// The glow's falloff from the edge: higher keeps it nearer the edge.
-    public static let jellyGlowPower: Float = 1.8
-    /// The bright inner core: light scattered inside the gummy glows most
-    /// where it is deepest, facing the viewer.
-    public static let jellyCoreGlow: Float = 0.32
-    /// The core's falloff: higher keeps the bright core smaller.
-    public static let jellyCorePower: Float = 7
-    /// Share of the light from the ambient fill.
-    public static let jellyAmbient: Float = 0.4
-    /// The sticker highlight: a flat, near-white bean where the surface faces
-    /// the light. Its size (half-length, in normal-space units)...
-    public static let jellyStickerSize: Float = 0.3
-    /// ...how much longer than wide it is...
-    public static let jellyStickerElongation: Float = 2.6
-    /// ...and how far towards white it is lifted.
-    public static let jellyStickerLift: Float = 0.9
-    /// The ink outline's resting thickness, as a fraction of the core radius.
-    /// At its fullest breath it matches Cel's outline, so it doesn't widen
-    /// `OrbGeometry.maxRadius` and shrink every theme.
-    public static let jellyOutlineWidth: Float = 0.0184
-    /// Ink outline thickness round a pin.
-    public static let jellyPinOutlineWidth: Float = 0.007
-    /// The ink's brightness, as a multiplier on the colour: a deep green.
-    public static let jellyOutlineTone: Float = 0.3
-    /// How far the outline's thickness breathes either way, as a fraction of
-    /// its resting width.
-    public static let jellyOutlineBreath: Float = 0.3
-    /// Breaths per second, a slow swell running round the silhouette.
-    public static let jellyBreathRate: Float = 0.35
-    /// The outline "boils" like a hand-drawn line on held steps, this many a
-    /// second, while the body itself moves smoothly.
-    public static let jellyBoilRate: Float = 6
-    /// The boil's share of the breath, 0...1 (the rest is the smooth swell).
-    public static let jellyBoilShare: Float = 0.45
-    /// The breath swells with the jiggle: at rest the outline breathes this
-    /// share of `jellyOutlineBreath`, and all of it once a tower moves at
-    /// `jellyJiggleFullSpeed` (core radii per second) or faster.
-    public static let jellyRestBreath: Float = 0.35
-    public static let jellyJiggleFullSpeed: Float = 0.6
-    /// Sugar sparkle: a few tiny glints across the body, re-drawn on the
-    /// boil's steps. Share of cells with a glint...
-    public static let jellySparkleDensity: Float = 0.05
-    /// ...cell size (view heights, where the orb faces the viewer; the cells
-    /// are on the orb and turn with it)...
-    public static let jellySparkleCell: Float = 0.02
-    /// ...and how far a glint is lifted towards white.
-    public static let jellySparkleLift: Float = 0.7
+    /// Share of the scattered light from the ambient fill.
+    public static let jellyAmbient: Float = 0.45
+    /// Gelatin is mostly water: its refractive index bends each ray towards
+    /// the middle, so the path through (and the chunks seen) shift and swell
+    /// like through a lens.
+    public static let jellyRefractiveIndex: Float = 1.34
+    /// A bent ray never cuts a short chord through a ball, so absorbing along
+    /// it alone would leave no thin, clear edge. The path the light is
+    /// absorbed along goes this share of the way from the straight ray's to
+    /// the bent one's: the middle darkens a touch, the edges stay clear.
+    public static let jellyRefractedPathShare: Float = 0.3
+    /// Fresnel reflection facing the viewer (Schlick's F0, a little over
+    /// water's 0.02 so the room shows); it rises to all of it at the edge,
+    /// where the jello turns into a clear, bright rim.
+    public static let jellyFresnelBase: Float = 0.04
+    /// The room the surface reflects: this bright below the horizon...
+    public static let jellyGroundLevel: Float = 0.2
+    /// ...and this bright above it.
+    public static let jellySkyLevel: Float = 0.95
+    /// The wet highlight: strength...
+    public static let jellySpecularStrength: Float = 1.1
+    /// ...and tightness (a Blinn-Phong exponent): small and sharp, wet.
+    public static let jellyShininess: Float = 140
+    /// A broad, faint sheen round the highlight: strength...
+    public static let jellySheen: Float = 0.08
+    /// ...and spread (a Blinn-Phong exponent).
+    public static let jellySheenPower: Float = 8
+    /// The reflected room turns from ground to sky across this band of the
+    /// reflected ray's height (-1 straight down, 1 straight up).
+    public static let jellyHorizon: ClosedRange<Float> = -0.3...0.5
+    /// Path through a tower standing past the core, seen against the
+    /// desktop (core radii), at full height...
+    public static let jellyTowerPath: Float = 0.45
+    /// ...reached this far (core radii) out from the core's surface.
+    public static let jellyTowerPathRamp: Float = 0.15
+    /// The caustic: light focused through the ball onto its far side, a
+    /// soft glow inside the rim opposite the light. Strength...
+    public static let jellyCausticStrength: Float = 0.5
+    /// ...how tightly it hugs the side opposite the light...
+    public static let jellyCausticPower: Float = 3
+    /// ...how far it is lifted towards white (light, not a second colour)...
+    public static let jellyCausticLift: Float = 0.35
+    /// ...where it sits: it rises across this band of how far the surface
+    /// has turned from the viewer (0 facing, 1 at the silhouette)...
+    public static let jellyCausticBand: ClosedRange<Float> = 0.15...0.55
+    /// ...and fades out across this one, short of the clear rim...
+    public static let jellyCausticFade: ClosedRange<Float> = 0.75...0.97
+    /// ...with its shimmer's noise this many cells across the body...
+    public static let jellyCausticShimmerScale: Float = 3
+    /// ...and a slow shimmer through it (share of it, and cycles per second),
+    /// on the wall clock.
+    public static let jellyCausticShimmer: Float = 0.35
+    public static let jellyCausticRate: Float = 0.25
+
+    // Chunks: firmer gelatin cut into rough cubes, suspended inside.
+
+    /// How many chunks hang in the jello (at most `jellyMaxChunks`).
+    public static let jellyChunkCount = 6
+    /// The most the shader takes.
+    public static let jellyMaxChunks = 8
+    /// A chunk's half-width (core radii), each picked in this range...
+    public static let jellyChunkSizes: ClosedRange<Float> = 0.085...0.125
+    /// ...then each axis stretched or squeezed by up to this share, so no two
+    /// are the same box.
+    public static let jellyChunkIrregularity: Float = 0.3
+    /// Each chunk's tone, a multiplier on the colour, picked in this range.
+    public static let jellyChunkTones: ClosedRange<Float> = 0.72...1.0
+    /// Chunks are denser gelatin: they absorb this many times as much per
+    /// unit of path as the jello round them.
+    public static let jellyChunkDensity: Float = 7
+    /// How brightly a chunk's faces scatter the light that reaches them...
+    public static let jellyChunkLight: Float = 0.75
+    /// ...wrapped this far past their terminator...
+    public static let jellyChunkWrap: Float = 0.35
+    /// ...with a small glint where a face catches the key light: strength
+    /// and tightness (a Blinn-Phong exponent).
+    public static let jellyChunkGlint: Float = 0.35
+    public static let jellyChunkGlintPower: Float = 30
+    /// Chunks are cloudy: they scatter away what's behind them, hiding
+    /// 1 - e^(-this × path) of it (path in core radii), so the desktop shows
+    /// round them more than through them.
+    public static let jellyChunkCloudiness: Float = 9
+    /// How far a chunk's corners are rounded: its faces' normals bend this
+    /// share of the way towards the box's middle.
+    public static let jellyChunkRounding: Float = 0.35
+    /// No part of a chunk ever gets further than this from the middle (core
+    /// radii), wherever it is pushed: well inside the surface's lowest
+    /// reach (`jellyInnerSurface`).
+    public static let jellyChunkReach: Float = 0.72
+    /// Rest positions are at least this far apart (core radii), centre to
+    /// centre, past both chunks' bounding radii...
+    public static let jellyChunkGap: Float = 0.06
+    /// ...picked from up to this many tries each, the furthest from the
+    /// others if none is clear...
+    public static let jellyChunkPlacementTries = 64
+    /// ...and no nearer the middle than this share of the room a chunk has,
+    /// so they spread through the body rather than bunching in the middle.
+    public static let jellyChunkInnermost: Float = 0.35
+    /// Each chunk drifts slowly round its rest position, this far (core radii)...
+    public static let jellyChunkDrift: Float = 0.05
+    /// ...on loops this many cycles per second (each chunk's rate within
+    /// this share either way)...
+    public static let jellyChunkDriftRate: Float = 0.035
+    public static let jellyChunkDriftRateSpread: Float = 0.3
+    /// ...each a figure of eight: the cross-wise swing, twice as quick, is
+    /// this share of the drift.
+    public static let jellyChunkDriftFigure: Float = 0.6
+    /// Each chunk tumbles slowly about its own axis, up to this many radians
+    /// a second.
+    public static let jellyChunkTumble: Float = 0.12
+    /// A chunk hangs on a spring to where the body would carry it (ω,
+    /// radians per second; ζ), so it lags the body's moves (the spin, a
+    /// drag, a click's squash, anticipation's tremble), sways, and settles.
+    public static let jellyChunkFrequency: Float = 6
+    public static let jellyChunkDamping: Float = 0.2
+    /// A click shoves every chunk away from where the rock lands (core
+    /// radii per second, per unit of the press's share), nearer ones more:
+    /// the ones on the far side get this share of it.
+    public static let jellyChunkKick: Float = 0.45
+    public static let jellyChunkKickFarShare: Float = 0.5
+    /// Waves passing over a chunk lift and drop it by this share of the
+    /// wave's height (scaled by how deep it hangs).
+    public static let jellyChunkWaveCoupling: Float = 0.6
+    /// A chunk lagging tilts towards where it's being dragged, this many
+    /// radians per core radius of lag.
+    public static let jellyChunkLagTilt: Float = 3
+    /// The spring is stepped at least this often, per second.
+    public static let jellyChunkStepRate: Double = 120
+    /// The seed the chunks' sizes, rest positions and tumbles are picked from.
+    public static let jellyChunkSeed: UInt64 = 0x6A_656C_6C6F
+
+    /// The lowest the surface can reach (core radii from the middle): the
+    /// deepest wave trough, a tower's dip below the surface while it snaps
+    /// back, and a valley's moat (its Ricker wavelet dips to e⁻² of its
+    /// mound), all at once.
+    public static var jellyInnerSurface: Float {
+        1 - waveMaxHeight - towerDipLimit - valleyMaxHeight * 0.1353
+    }
+
     /// Physics: a slower, springier magnet than Ferrofluid's (ω, radians per
     /// second; ζ), so a tower rising or snapping back jiggles for a while.
     public static let jellyMagnetFrequency: Float = 4.5
@@ -124,7 +227,7 @@ public enum OrbLook {
     public static let jellyWaveSpeed: Float = 0.38
     public static let jellyWaveDamping: Float = 0.3
     public static let jellyWaveStiffness: Float = 1.2
-    /// A rock dropped in the jelly squashes the whole gummy by this share of
+    /// A rock dropped in the jelly squashes the whole body by this share of
     /// its radius (per unit of the press's share), and it wobbles back.
     public static let jellyClickWobble: Float = 0.04
 

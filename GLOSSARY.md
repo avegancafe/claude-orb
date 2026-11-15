@@ -30,6 +30,8 @@
 
 **Anticipation**: a slight, restless trembling of the whole orb while any session is waiting on the user, as if it can't wait for an answer. It grows a little with the number of waiting sessions and how long they've waited, and settles once nobody is waiting.
 
+**Chunk**: one of the few solid pieces of firmer gelatin hanging inside the Jelly theme's see-through body. Chunks ride along as the orb turns, drift slowly and lag its moves like masses on springs, swaying after a click, a drag or a tremble and then settling. They are the body's own colour, only denser, and never poke out of the surface. They mean nothing about any session.
+
 **Pin**: a small Anthropic-red marker at the tip of a waiting session's tower. It's the only element that isn't the theme's body colour.
 
 **Peek**: the small panel a pin opens when you click it. It shows the waiting session's name, project folder, the exact question it's asking and how long it has waited, plus a way to jump to the session. Named after the same panel in Claude Code's agent view.

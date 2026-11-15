@@ -247,7 +247,9 @@ struct OffscreenRenderTests {
         texture.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
         #expect(bytes[3] == 0, "corner should be transparent")
         let centre = ((size / 2) * size + size / 2) * 4
-        #expect(bytes[centre + 3] == 255, "centre should be opaque")
+        let alpha = bytes[centre + 3]
+        #expect(theme.isTranslucent ? alpha > 0 && alpha < 255 : alpha == 255,
+                "centre should be drawn (opaque, unless see-through), got alpha \(alpha)")
         let p = Pixel(r: bytes[centre + 2], g: bytes[centre + 1], b: bytes[centre], a: bytes[centre + 3])
         #expect(Self.hueDistance(Self.hue(p), Self.hue(Self.pixel(theme.color))) <= 20,
                 "centre should be \(theme.name)'s colour, got \(p)")
@@ -263,7 +265,8 @@ struct OffscreenRenderTests {
             theme: theme, readsFramebuffer: false)
         let (pixel, size) = try Self.pixels(renderer: renderer, size: 128, time: 2)
         #expect(pixel(0, 0).a == 0)
-        #expect(pixel(size / 2, size / 2).a == 255)
+        let alpha = pixel(size / 2, size / 2).a
+        #expect(theme.isTranslucent ? alpha > 0 && alpha < 255 : alpha == 255)
     }
 
     @Test func celPosesHoldForAWholeStep() throws {
@@ -343,7 +346,12 @@ struct OffscreenRenderTests {
         }
 
         let centre = pixel(size / 2, size / 2)
-        #expect(centre.a == 255, "centre should be opaque, got alpha \(centre.a)")
+        if theme.isTranslucent {
+            // Drawn, but the desktop shows through.
+            #expect(centre.a > 0 && centre.a < 255, "\(theme.name) centre should be see-through, got alpha \(centre.a)")
+        } else {
+            #expect(centre.a == 255, "centre should be opaque, got alpha \(centre.a)")
+        }
         let h = Self.hue(centre), want = Self.hue(Self.pixel(theme.color))
         #expect(Self.hueDistance(h, want) <= 15, "\(theme.name) centre hue \(h)° should be its colour's \(want)°")
     }
@@ -367,14 +375,17 @@ struct OffscreenRenderTests {
     @Test(arguments: OrbTheme.all, sampleTimes)
     func orbFillsAboutTheExpectedDisc(theme: OrbTheme, time: Double) throws {
         // A point just inside the clickable disc is always on the ball, so the
-        // hit-test never lets a click through the solid core.
+        // hit-test never lets a click through the solid core. A see-through
+        // body is drawn there too, just not opaque: the hit-test is the disc,
+        // not the alpha, so it still catches the click.
         let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
         let r = OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.9
         let c = Double(size) / 2
         for k in 0..<16 {
             let angle = Double(k) * .pi / 8
             let x = Int(c + Double(r) * cos(angle)), y = Int(c + Double(r) * sin(angle))
-            #expect(pixel(x, y).a == 255, "(\(x), \(y)) should be on the ball at t=\(time)")
+            let a = pixel(x, y).a
+            #expect(theme.isTranslucent ? a > 0 : a == 255, "(\(x), \(y)) should be on the ball at t=\(time), alpha \(a)")
         }
     }
 }

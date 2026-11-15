@@ -4,8 +4,9 @@ import simd
 import Testing
 @testable import OrbKit
 
-/// Jelly's sugar glints and Sea urchin's halftone are printed on the orb
-/// itself: they turn with it, while the light that sets their tone stays put.
+/// Sea urchin's halftone is printed on the orb itself, and Jelly's chunks
+/// hang inside it: they turn with it, while the light that sets their tone
+/// stays put.
 ///
 /// Each test renders the same moment (time and wall time held) at two spins.
 /// A bare sphere lit from a fixed light looks the same at any spin, so with
@@ -110,20 +111,6 @@ struct ObjectSpacePatternTests {
 
     // MARK: Test themes: lit flat, so the printed pattern is all that varies.
 
-    /// Jelly in one flat band with no sticker or glow, and plenty of big glints.
-    static var flatJelly: OrbTheme {
-        var theme = OrbTheme.jelly
-        guard case .jelly(var j) = theme.shading else { fatalError("Jelly isn't jelly-shaded") }
-        j.bandTones = [1, 1, 1, 1]
-        j.glowLift = 0
-        j.stickerLift = 0
-        j.sparkleDensity = 0.5
-        j.sparkleCell = 0.06
-        j.sparkleLift = 1
-        theme.shading = .jelly(j)
-        return theme
-    }
-
     /// Sea urchin under an even half light: a checker of dots everywhere,
     /// with no caustics, highlight, haze or key line.
     static var flatUrchin: OrbTheme {
@@ -147,13 +134,12 @@ struct ObjectSpacePatternTests {
 
     @Test(arguments: [OrbTheme.jelly, OrbTheme.urchin])
     func patternChangesUnderAFixedPixelAsTheOrbTurns(theme: OrbTheme) throws {
-        // Jelly's glints are sparse, so the change is small, but locked to
-        // the screen it's nothing at all (under 0.03).
+        // Locked to the screen it would be nothing at all (under 0.03).
         let diff = Self.middleDifference(try Self.frames(theme))
         #expect(diff > 0.2, "\(theme.name): the middle of the orb looks the same after a 12° turn (Δ \(diff))")
     }
 
-    @Test(arguments: [ObjectSpacePatternTests.flatJelly, ObjectSpacePatternTests.flatUrchin])
+    @Test(arguments: [ObjectSpacePatternTests.flatUrchin])
     func patternFollowsTheSurface(theme: OrbTheme) throws {
         let (tracked, fixed, count) = Self.errors(theme, try Self.frames(theme))
         #expect(count > 500, "too few points stayed in view: \(count)")

@@ -12,45 +12,58 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         case smooth(Smooth)
         /// Hard bands of the body colour, a hard-edged highlight and an ink outline.
         case cel(Cel)
-        /// A candy gummy: posterized translucency, a sticker highlight and a
-        /// breathing, boiling ink outline.
+        /// See-through red jello with chunks suspended in it.
         case jelly(Jelly)
         /// A risograph print: one ink in halftone dots on paper of the same
         /// colour, lit by drifting underwater caustics.
         case urchin(Urchin)
     }
 
+    /// See-through red jello: light absorbed along its path through the
+    /// body, a clear, bright fresnel rim, a wet highlight, and chunks of
+    /// firmer gelatin hanging inside. Every value is from `OrbLook`.
     public struct Jelly: Equatable, Sendable {
-        /// Light levels where bands 1, 2, 3 begin, rising.
-        public var bandThresholds: SIMD3<Float>
-        /// Bands 0...3 as multipliers on the colour, darkest first.
-        public var bandTones: SIMD4<Float>
-        /// How far the brightest band is lifted towards white.
-        public var glowLift: Float
-        /// Half-width of band edges, in pixels' worth of change.
-        public var bandSoftness: Float
-        public var wrap: Float
-        public var glowStrength: Float
-        public var glowPower: Float
-        public var coreGlow: Float
-        public var corePower: Float
-        public var stickerSize: Float
-        public var stickerElongation: Float
-        public var stickerLift: Float
-        public var outlineWidth: Float
-        public var pinOutlineWidth: Float
-        public var outlineTone: Float
-        /// The outline's thickness swings by up to this fraction either way.
-        public var outlineBreath: Float
-        public var breathRate: Float
-        public var boilRate: Float
-        public var boilShare: Float
-        /// Share of the breath at rest; all of it at `jiggleFullSpeed`.
-        public var restBreath: Float
-        public var jiggleFullSpeed: Float
-        public var sparkleDensity: Float
-        public var sparkleCell: Float
-        public var sparkleLift: Float
+        /// Reference paths of absorption per core radius travelled.
+        public var absorption: Float = OrbLook.jellyAbsorption
+        /// 0 dims the desktop by green and blue's absorption; 1 by the mean.
+        public var seeThrough: Float = OrbLook.jellySeeThrough
+        /// The backdrop brightness the red let through is drawn against.
+        public var backdropLevel: Float = OrbLook.jellyBackdropLevel
+        /// How brightly the jello glows its colour from light scattered inside.
+        public var scatter: Float = OrbLook.jellyScatter
+        public var wrap: Float = OrbLook.jellyWrap
+        public var refractiveIndex: Float = OrbLook.jellyRefractiveIndex
+        /// How much of the absorbing path follows the bent ray, not the straight one.
+        public var refractedPathShare: Float = OrbLook.jellyRefractedPathShare
+        /// Schlick's F0: the reflection facing the viewer.
+        public var fresnelBase: Float = OrbLook.jellyFresnelBase
+        /// The reflected room's brightness below and above the horizon.
+        public var groundLevel: Float = OrbLook.jellyGroundLevel
+        public var skyLevel: Float = OrbLook.jellySkyLevel
+        public var specularStrength: Float = OrbLook.jellySpecularStrength
+        public var shininess: Float = OrbLook.jellyShininess
+        public var sheen: Float = OrbLook.jellySheen
+        public var sheenPower: Float = OrbLook.jellySheenPower
+        /// Where the reflected room turns from ground to sky.
+        public var horizon: ClosedRange<Float> = OrbLook.jellyHorizon
+        /// Path through a tower standing past the core, and how far out it
+        /// takes to reach it.
+        public var towerPath: Float = OrbLook.jellyTowerPath
+        public var towerPathRamp: Float = OrbLook.jellyTowerPathRamp
+        /// The caustic glow opposite the light: strength, tightness, lift
+        /// towards white, and its shimmer (share; cycles per second).
+        public var causticStrength: Float = OrbLook.jellyCausticStrength
+        public var causticPower: Float = OrbLook.jellyCausticPower
+        public var causticLift: Float = OrbLook.jellyCausticLift
+        public var causticShimmer: Float = OrbLook.jellyCausticShimmer
+        public var causticRate: Float = OrbLook.jellyCausticRate
+        public var causticBand: ClosedRange<Float> = OrbLook.jellyCausticBand
+        public var causticFade: ClosedRange<Float> = OrbLook.jellyCausticFade
+        public var causticShimmerScale: Float = OrbLook.jellyCausticShimmerScale
+        /// The chunks hanging inside: their look and how they move.
+        public var chunks: JellyChunks.Style = .standard
+
+        public init() {}
     }
 
     public struct Urchin: Equatable, Sendable {
@@ -192,7 +205,6 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public var outlineWidth: Float {
         switch shading {
         case .cel(let cel): return cel.outlineWidth
-        case .jelly(let jelly): return jelly.outlineWidth * (1 + jelly.outlineBreath)
         default: return 0
         }
     }
@@ -230,23 +242,20 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             edgeSoftness: OrbLook.celEdgeSoftness)),
         motion: .cel, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
-    /// A sour green-apple gummy: posterized translucency, a sticker
-    /// highlight and a breathing outline, over soft, jiggly physics.
+    /// See-through red jello with a few chunks of firmer gelatin hanging in
+    /// it, over soft, jiggly physics. No ink: its edges are clear and bright.
     public static let jelly = OrbTheme(
         id: "jelly", name: "Jelly", color: OrbLook.jellyColor, ambient: OrbLook.jellyAmbient,
-        shading: .jelly(Jelly(
-            bandThresholds: SIMD3(OrbLook.jellyBandThresholds), bandTones: SIMD4(OrbLook.jellyBandTones),
-            glowLift: OrbLook.jellyGlowLift, bandSoftness: OrbLook.jellyBandSoftness, wrap: OrbLook.jellyWrap,
-            glowStrength: OrbLook.jellyGlowStrength, glowPower: OrbLook.jellyGlowPower,
-            coreGlow: OrbLook.jellyCoreGlow, corePower: OrbLook.jellyCorePower, stickerSize: OrbLook.jellyStickerSize,
-            stickerElongation: OrbLook.jellyStickerElongation, stickerLift: OrbLook.jellyStickerLift,
-            outlineWidth: OrbLook.jellyOutlineWidth, pinOutlineWidth: OrbLook.jellyPinOutlineWidth,
-            outlineTone: OrbLook.jellyOutlineTone, outlineBreath: OrbLook.jellyOutlineBreath,
-            breathRate: OrbLook.jellyBreathRate, boilRate: OrbLook.jellyBoilRate, boilShare: OrbLook.jellyBoilShare,
-            restBreath: OrbLook.jellyRestBreath, jiggleFullSpeed: OrbLook.jellyJiggleFullSpeed,
-            sparkleDensity: OrbLook.jellySparkleDensity, sparkleCell: OrbLook.jellySparkleCell,
-            sparkleLift: OrbLook.jellySparkleLift)),
+        shading: .jelly(Jelly()),
         motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond, anticipation: .jelly)
+
+    /// Whether the body lets the desktop show through (alpha below 1 inside
+    /// the silhouette). Hit-testing never looks at alpha: the ball's disc
+    /// catches clicks either way.
+    public var isTranslucent: Bool {
+        if case .jelly = shading { return true }
+        return false
+    }
 
     /// A deep-violet sea urchin, printed: risograph halftone over drifting
     /// underwater caustics.
@@ -307,13 +316,13 @@ extension OrbTheme.Motion {
         return m
     }()
 
-    /// Soft-body jiggle: towers wobble like gummy stalks, slow to settle, and
+    /// Soft-body jiggle: towers wobble like jelly stalks, slow to settle, and
     /// the whole body sloshes after them.
     public static let jelly = OrbTheme.Motion(
         rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: OrbLook.jellyMagnetFrequency,
         magnetDamping: OrbLook.jellyMagnetDamping, waveSpeed: OrbLook.jellyWaveSpeed,
         waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness,
-        // Gummy and slow to settle: a light touch goes a long way.
+        // Jelly, slow to settle: a light touch goes a long way.
         raindropInterval: 5, raindropStrength: OrbLook.raindropStrength * 0.7,
         clickStrength: OrbLook.clickStrength * 0.75, clickBodyWobble: OrbLook.jellyClickWobble,
         // Turned by hand its towers lag and wobble on a soft, bouncy spring;
