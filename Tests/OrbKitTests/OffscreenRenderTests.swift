@@ -83,7 +83,7 @@ struct OffscreenRenderTests {
         // Cel shading: the lit area is the bands, the hard highlight and the
         // ink, nothing in between. A little slack for pixels where the GPU
         // rounds a channel the other way.
-        let (pixel, size) = try Self.render(size: 256, time: time, theme: .cel)
+        let (pixel, size) = try Self.render(size: 256, time: time, theme: Self.hardCel)
         let (share, opaque) = Self.flatShare(pixel, size: size)
         #expect(opaque > 1000)
         #expect(share >= 0.98, "only \(Int(share * 100))% of the orb's pixels are one of Cel's \(Self.celTones.count) tones at t=\(time)")
@@ -116,6 +116,156 @@ struct OffscreenRenderTests {
         #expect(rows > 40)
         #expect(Double(inked) >= 0.9 * Double(rows), "\(inked) of \(rows) rows start with ink at t=\(time)")
         #expect(Double(dark) >= 0.9 * Double(rows), "\(dark) of \(rows) rows start darker than the shadow band")
+    }
+
+    /// Cel with some of its settings changed.
+    static func cel(_ change: (inout OrbTheme.Cel) -> Void) -> OrbTheme {
+        var theme = OrbTheme.cel
+        var c = cel
+        change(&c)
+        theme.shading = .cel(c)
+        return theme
+    }
+
+    /// Cel with hard band edges. At test sizes the orb is small enough that
+    /// the one-pixel easing at band edges covers a good share of it, which
+    /// would hide whether the bands themselves are flat.
+    static let hardCel = cel { $0.edgeSoftness = 0 }
+
+    /// Ink pixels on the orb, not in its outer outline: ink with no
+    /// transparent pixel within `margin` of it.
+    static func interiorInk(_ pixel: (Int, Int) -> Pixel, size: Int, margin: Int = 4) -> Int {
+        let ink = tone(cel.outlineTone)
+        var count = 0
+        for y in margin..<(size - margin) {
+            for x in margin..<(size - margin) where matches(pixel(x, y), ink, tolerance: 6) {
+                var nearEdge = false
+                for dy in -margin...margin where !nearEdge {
+                    for dx in -margin...margin where pixel(x + dx, y + dy).a == 0 { nearEdge = true; break }
+                }
+                if !nearEdge { count += 1 }
+            }
+        }
+        return count
+    }
+
+    @Test(arguments: [0.0, 2.0])
+    func celInteriorLinesThinOutAsTheThresholdRises(time: Double) throws {
+        // Raising the threshold strictly removes interior ink, and never
+        // touches the outer outline: the silhouette and its first pixels stay.
+        let thresholds: [Float] = [0.0, 0.15, 0.4, 10]
+        let renders = try thresholds.map { t in
+            try Self.render(size: 256, time: time, theme: Self.cel { $0.interiorLineThreshold = t })
+        }
+        let counts = renders.map { Self.interiorInk($0.pixel, size: $0.size) }
+        for i in 1..<counts.count {
+            #expect(counts[i] < counts[i - 1], "threshold \(thresholds[i]) left \(counts[i]) ink pixels, \(thresholds[i - 1]) left \(counts[i - 1])")
+        }
+        let size = renders[0].size
+        for render in renders.dropFirst() {
+            for y in 0..<size {
+                let edge = (0..<size).first { render.pixel($0, y).a == 255 }
+                let base = (0..<size).first { renders[0].pixel($0, y).a == 255 }
+                #expect(edge == base, "the silhouette moved in row \(y)")
+                if let edge, let base, edge == base {
+                    let a = render.pixel(edge, y), b = renders[0].pixel(base, y)
+                    #expect(a.r == b.r && a.g == b.g && a.b == b.b, "the outer outline changed in row \(y)")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [0.0, 2.0, 7.3])
+    func celBreaksIntoAFewBigShapes(time: Double) throws {
+        // Lit from smoothed normals, the bands make a few big shapes: count
+        // connected regions of one tone (8-connected; ink is lines, not a
+        // region) across the lit half of the core's disc, where fine detail
+        // would break the bands into specks. A rough guard, not an exact count.
+        let (pixel, size) = try Self.render(size: 512, time: time, theme: Self.hardCel)
+        let tones = Self.celTones
+        let ink = tones.count - 1
+        let c = Double(size) / 2, core = c * Double(OrbGeometry.projectionScale) * 0.85
+        let light = OrbLook.lightDirection
+        var label = [Int](repeating: -1, count: size * size)
+        for i in 0..<(size * size) {
+            let dx = Double(i % size) + 0.5 - c, dy = c - (Double(i / size) + 0.5)
+            guard (dx * dx + dy * dy).squareRoot() < core, dx * Double(light.x) + dy * Double(light.y) > 0 else { continue }
+            let p = pixel(i % size, i / size)
+            guard p.a == 255, let t = tones.firstIndex(where: { Self.matches(p, $0) }), t != ink else { continue }
+            label[i] = t
+        }
+        var seen = [Bool](repeating: false, count: size * size)
+        var regions = 0
+        for start in 0..<(size * size) where label[start] >= 0 && !seen[start] {
+            var stack = [start]
+            seen[start] = true
+            while let i = stack.popLast() {
+                let x = i % size, y = i / size
+                for dy in -1...1 {
+                    for dx in -1...1 {
+                        let nx = x + dx, ny = y + dy
+                        guard nx >= 0, ny >= 0, nx < size, ny < size else { continue }
+                        let j = ny * size + nx
+                        if !seen[j] && label[j] == label[i] { seen[j] = true; stack.append(j) }
+                    }
+                }
+            }
+            regions += 1
+        }
+        #expect(regions <= Self.maxCelRegions, "\(regions) tone regions on the lit core at t=\(time): too busy")
+    }
+
+    /// The most tone regions Cel may break the lit half of its core into at
+    /// 512 px. It measured 24–48 at the sample times (the earlier, noisier
+    /// Cel measured 28–52), so this guards against a return to specks
+    /// rather than pinning the exact look.
+    static let maxCelRegions = 60
+
+    @Test(arguments: OrbTheme.all, [1, 4])
+    func rendersMultisampledAsTheAppDoes(theme: OrbTheme, sampleCount: Int) throws {
+        // The app draws with 4× MSAA, which Cel's depth attachment and
+        // framebuffer reads have to support too.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        try #require(device.supportsTextureSampleCount(sampleCount))
+        let renderer = try OrbRenderer(
+            device: device, colorPixelFormat: .bgra8Unorm, sampleCount: sampleCount, theme: theme)
+        renderer.marks = [Self.waitingMark(at: 800_000_000)]
+        let size = 128
+        let texture = try renderer.renderOffscreen(width: size, height: size, time: 2, sampleCount: sampleCount)
+        var bytes = [UInt8](repeating: 0, count: size * size * 4)
+        texture.getBytes(&bytes, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+        #expect(bytes[3] == 0, "corner should be transparent")
+        let centre = ((size / 2) * size + size / 2) * 4
+        #expect(bytes[centre + 3] == 255, "centre should be opaque")
+        #expect(bytes[centre + 2] > bytes[centre], "centre should be orange (r > b)")
+    }
+
+    @Test(arguments: OrbTheme.all)
+    func fallbackWithoutFramebufferReadsStillDraws(theme: OrbTheme) throws {
+        // GPUs that can't read the framebuffer get one ink hull and no
+        // interior-line pass; build that path here too.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(
+            device: device, colorPixelFormat: .bgra8Unorm, depthPixelFormat: .depth32Float, sampleCount: 1,
+            theme: theme, readsFramebuffer: false)
+        let (pixel, size) = try Self.pixels(renderer: renderer, size: 128, time: 2)
+        #expect(pixel(0, 0).a == 0)
+        #expect(pixel(size / 2, size / 2).a == 255)
+    }
+
+    @Test func ferrofluidSetsTheOrbsSize() {
+        // Ferrofluid keeps its exact look from before themes only while no
+        // other theme reaches further out; raising Cel's warble or outline
+        // past it would shrink Ferrofluid.
+        let ferrofluid = OrbTheme.ferrofluid.motion
+        let cel = OrbTheme.cel
+        var layers: Float = 0, layer: Float = 1
+        var celLayers: Float = 0, celLayer: Float = 1
+        for _ in 0..<OrbLook.warbleOctaves {
+            layers += layer; layer *= ferrofluid.warbleGain
+            celLayers += celLayer; celLayer *= cel.motion.warbleGain
+        }
+        #expect(ferrofluid.warbleAmplitude * layers >= cel.motion.warbleAmplitude * celLayers + cel.outlineWidth / 1.5)
     }
 
     @Test func celPosesHoldForAWholeStep() throws {

@@ -90,29 +90,52 @@ public enum OrbLook {
     // MARK: Cel theme (toon bands, a hard highlight, an ink outline, on twos)
 
     // Every tone is the theme's one colour, darkened (a multiplier on it) or
-    // lifted towards white, so the single-colour rule holds.
+    // lifted towards white, so the single-colour rule holds. Cel lights its
+    // bands from a smoothed surface (no fine warble, no flank rings), so they
+    // read as a few big shapes; the fine detail still moves the silhouette.
 
     /// How many hard bands the light is cut into: shadow, mid, lit. 1...4.
     public static let celBandCount = 3
     /// Light levels (0...1, ambient fill included) where each band after the
     /// first begins. Needs `celBandCount - 1` values, rising.
-    public static let celBandThresholds: [Float] = [0.48, 0.78]
+    public static let celBandThresholds: [Float] = [0.5, 0.8]
     /// Each band's brightness, as a multiplier on `color`, darkest first.
     /// Needs `celBandCount` values.
     public static let celBandTones: [Float] = [0.6, 0.82, 1.0]
+    /// Half-width of the step at a band's or the highlight's edge, in pixels'
+    /// worth of light change: just enough to keep edges clean, not jagged.
+    public static let celEdgeSoftness: Float = 0.75
     /// The hard highlight shows where the half-vector's cosine tops this.
-    /// Higher is a smaller spot.
-    public static let celSpecularCutoff: Float = 0.975
+    /// Higher is a smaller spot: about one per spike that faces the light.
+    public static let celSpecularCutoff: Float = 0.985
     /// How far the highlight lifts the orange towards white, 0...1.
     public static let celSpecularTone: Float = 0.38
     /// Thickness of the ink outline round the silhouette, as a fraction of
     /// the core radius (an inverted hull pushed out along the normals).
     public static let outlineWidth: Float = 0.024
+    /// Interior lines (where a spike's edge passes in front of the body): how
+    /// far, as a fraction of the core radius, the edge must stand in front of
+    /// the surface behind it. Higher draws fewer lines; shallow folds of the
+    /// warble stay unlined.
+    public static let interiorLineThreshold: Float = 0.02
+    /// Interior lines' thickness, as a fraction of the core radius. A bit
+    /// thinner than the outer outline.
+    public static let interiorLineWidth: Float = 0.018
+    /// Interior lines ease in over this much more depth gap past the
+    /// threshold, so a line's short ends taper instead of leaving specks.
+    public static let interiorLineFade: Float = 0.03
     /// Thickness of the ink outline round a pin, as a fraction of the core
     /// radius. Thinner than the orb's: the pin's stem is only 0.012 thick.
     public static let pinOutlineWidth: Float = 0.007
-    /// The ink's brightness, as a multiplier on `color`: a dark orange.
-    public static let outlineTone: Float = 0.34
+    /// The ink's brightness, as a multiplier on `color`: a near-black orange,
+    /// for the outline and the interior lines alike.
+    public static let outlineTone: Float = 0.22
+    /// Cel's warble height. Lower than Ferrofluid's: on twos, fine motion reads as noise.
+    public static let celWarbleAmplitude: Float = 0.022
+    /// Cel's warble gain: its finer layers are weaker than Ferrofluid's.
+    public static let celWarbleGain: Float = 0.35
+    /// Cel's flank rings, as a fraction of a spike's width: half Ferrofluid's.
+    public static let celFlankRingAmount: Float = 0.04
 
     // MARK: Motion
 
@@ -303,11 +326,6 @@ public enum OrbGeometry {
     /// little, hence the 1.5.
     public static var maxRadius: Float {
         let tallestSpike = OrbLook.spikeHeight * (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikeBounceLimit)
-        var warbleLayers: Float = 0, layer: Float = 1
-        for _ in 0..<OrbLook.warbleOctaves {
-            warbleLayers += layer
-            layer *= OrbLook.warbleGain
-        }
         // Crests from different drops rarely line up, so two crests' worth.
         let drops = OrbLook.dropAmplitude * Float(min(OrbLook.dropSourceCount, 2))
         // Marks clear the spikes around them and peaks stay below the tallest
@@ -318,7 +336,12 @@ public enum OrbGeometry {
         // hit-test its disc) when the theme changes. A theme's ink outline is
         // drawn just outside its surface.
         let themes = OrbTheme.all.map { theme in
-            theme.motion.warbleAmplitude * warbleLayers * 1.5 + theme.outlineWidth
+            var layers: Float = 0, layer: Float = 1
+            for _ in 0..<OrbLook.warbleOctaves {
+                layers += layer
+                layer *= theme.motion.warbleGain
+            }
+            return theme.motion.warbleAmplitude * layers * 1.5 + theme.outlineWidth
         }
         return 1 + terrain + (themes.max() ?? 0) + drops
     }

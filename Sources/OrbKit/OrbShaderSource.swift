@@ -28,7 +28,8 @@ struct Uniforms {
     float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
     float4 celThresholds; // where bands 1, 2, 3 begin
     float4 celTones;      // bands 0...3, as multipliers on the colour
-    float4 outline;       // x orb outline width, y pin outline width
+    float4 outline;       // x outer ink width, y pin ink width, z interior line width, w object units per NDC depth
+    float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
 };
 
 // Buffer 2 ("shape") holds, per frame: for each spike, its body (xyz
@@ -42,11 +43,25 @@ struct Uniforms {
 //
 // Buffer 4 ("hover") holds two entries per hover ring: origin (xyz) and ring
 // radius (w); ring height (x). Buffer 5 ("pins") holds one entry per pin:
-// anchor (xyz) and the stem's base along it (w).
+// anchor (xyz) and the stem's base along it (w). Buffer 6 ("surface") holds
+// the displaced surface, worked out once a frame by `orb_surface`.
+//
+// ORB_FETCH (set by the renderer) is 1 on GPUs that can read the framebuffer
+// in a fragment shader (Apple GPUs). Colour attachment 1 then holds the
+// orb's depth at each pixel, so the ink passes can tell the outer outline
+// from interior lines and measure how far an edge stands in front.
 
 struct VertexOut {
     float4 position [[position]];
     float3 normal;
+    float3 smoothNormal;  // without fine detail; Cel lights its bands from it
+};
+
+// One vertex of the displaced surface, in object space.
+struct SurfaceVertex {
+    float4 position;      // xyz
+    float4 normal;        // xyz, with every detail
+    float4 smoothNormal;  // xyz, without the fine warble and the flank rings
 };
 
 // Integer hash (pcg3d) to a gradient in -1...1. Exact for any cell
@@ -93,7 +108,7 @@ static float3 flowField(float3 p, constant Uniforms &U) {
 // by modulating its width with a wave along the angle from its axis. Spikes
 // are summed rather than max-ed, so neighbours melt into each other like
 // metaballs instead of meeting at a crease.
-static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape) {
+static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape, float ringScale = 1.0) {
     float total = 0.0;
     uint count = uint(U.material.w);
     for (uint i = 0; i < count; i++) {
@@ -106,7 +121,7 @@ static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape) 
         // instead of terracing the core around it. 2.39996 rad (the golden
         // angle) staggers them from spike to spike.
         float xr = a / (U.spike.y * U.flow.w);
-        float ring = 1.0 + U.flankRing.y * exp(-xr * xr)
+        float ring = 1.0 + ringScale * U.flankRing.y * exp(-xr * xr)
                          * sin(U.flankRing.z * a + U.flankRing.w + float(i) * 2.39996);
         float bodyWidth = U.spike.y * tip.w * ring;
         float xb = a / bodyWidth;
@@ -121,11 +136,11 @@ static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape) 
 
 // Warble, in units of its amplitude: big slow blobs plus finer, faster,
 // weaker layers on top, all on warped coordinates.
-static float warbleField(float3 p, float3 flow, constant Uniforms &U) {
+static float warbleField(float3 p, float3 flow, constant Uniforms &U, int maxOctaves = 16) {
     float t = U.warble.w * U.warble.y;
     float3 r = p * U.warble.z + U.flow.x * flow;
     float total = 0.0, amplitude = 1.0, frequency = 1.0, speed = 1.0;
-    int octaves = int(U.warbleDetail.x);
+    int octaves = min(int(U.warbleDetail.x), maxOctaves);
     for (int o = 0; o < octaves; o++) {
         float s = (o % 2 == 0) ? 1.0 : -1.0;
         float3 drift = float3(0.5 * s, 1.0, -0.3 * s) * (t * speed);
@@ -224,15 +239,17 @@ static float hoverField(float3 p, constant Uniforms &U, constant float4 *hover) 
 }
 
 // Distance from the centre to the surface along unit direction p: the core
-// sphere plus one term per kind of shape.
+// sphere plus one term per kind of shape. `smooth` leaves out the fine
+// detail (the warble's finer layers and the flank rings) for Cel's lighting:
+// the big shapes, the drops and the marks' ripples stay.
 static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shape, constant float4 *marks,
-                           constant float4 *hover) {
+                           constant float4 *hover, bool smooth = false) {
     float3 flow = flowField(p, U);
     float3 spikeP = normalize(p + U.flow.y * flow);
     float3 mark = markField(p, U, marks);
     return 1.0
-         + mark.y * U.spike.x * spikeField(spikeP, U, shape)
-         + U.warble.x * warbleField(p, flow, U)
+         + mark.y * U.spike.x * spikeField(spikeP, U, shape, smooth ? 0.0 : 1.0)
+         + U.warble.x * warbleField(p, flow, U, smooth ? 1 : 16)
          + dropField(p, U, shape)
          + mark.x
          // The hover ripple moves only the bare surface: marks' valleys keep it out.
@@ -240,56 +257,88 @@ static float surfaceRadius(float3 p, constant Uniforms &U, constant float4 *shap
 }
 
 static float3 surfacePoint(float3 dir, constant Uniforms &U, constant float4 *shape, constant float4 *marks,
-                           constant float4 *hover) {
+                           constant float4 *hover, bool smooth = false) {
     float3 p = normalize(dir);
-    return p * surfaceRadius(p, U, shape, marks, hover);
+    return p * surfaceRadius(p, U, shape, marks, hover, smooth);
 }
 
-// The orb's vertex, displaced onto the surface and pushed `extrude` further
-// out along its normal (the ink outline's hull; 0 for the orb itself).
-static VertexOut orbVertex(uint vid, const device packed_float3 *positions, constant Uniforms &U,
-                           constant float4 *shape, constant float4 *marks, constant float4 *hover,
-                           float extrude) {
-    float3 p = normalize(float3(positions[vid]));
-
-    // Recompute the normal from the displaced surface by finite differences,
-    // so the lighting follows the spikes and the warble.
+// The surface's normal at unit direction p, by finite differences.
+static float3 surfaceNormal(float3 p, float3 p0, constant Uniforms &U, constant float4 *shape,
+                            constant float4 *marks, constant float4 *hover, bool smooth) {
     float3 helper = abs(p.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 t1 = normalize(cross(p, helper));
     float3 t2 = cross(p, t1);
     const float e = 0.003;
-    float3 p0 = surfacePoint(p, U, shape, marks, hover);
-    float3 pa = surfacePoint(p + e * t1, U, shape, marks, hover);
-    float3 pb = surfacePoint(p + e * t2, U, shape, marks, hover);
+    float3 pa = surfacePoint(p + e * t1, U, shape, marks, hover, smooth);
+    float3 pb = surfacePoint(p + e * t2, U, shape, marks, hover, smooth);
     float3 n = normalize(cross(pa - p0, pb - p0));
-    if (dot(n, p) < 0.0) { n = -n; }
+    return dot(n, p) < 0.0 ? -n : n;
+}
 
+// Displaces every vertex once a frame, so the orb and its ink passes all
+// read the same surface instead of each working it out again.
+kernel void orb_surface(uint vid [[thread_position_in_grid]],
+                        const device packed_float3 *positions [[buffer(0)]],
+                        constant Uniforms &U [[buffer(1)]],
+                        constant float4 *shape [[buffer(2)]],
+                        constant float4 *marks [[buffer(3)]],
+                        constant float4 *hover [[buffer(4)]],
+                        device SurfaceVertex *surface [[buffer(6)]],
+                        constant uint &count [[buffer(7)]]) {
+    if (vid >= count) { return; }
+    float3 p = normalize(float3(positions[vid]));
+    float3 p0 = surfacePoint(p, U, shape, marks, hover);
+    float3 n = surfaceNormal(p, p0, U, shape, marks, hover, false);
+    float3 smoothN = n;
+    if (int(U.shading.x) == 1) {
+        float3 s0 = surfacePoint(p, U, shape, marks, hover, true);
+        smoothN = surfaceNormal(p, s0, U, shape, marks, hover, true);
+    }
+    surface[vid].position = float4(p0, 1.0);
+    surface[vid].normal = float4(n, 0.0);
+    surface[vid].smoothNormal = float4(smoothN, 0.0);
+}
+
+// The orb's vertex, pushed `extrude` further out along its smoothed normal
+// (an ink hull; 0 for the orb itself).
+static VertexOut orbVertex(uint vid, const device SurfaceVertex *surface, constant Uniforms &U, float extrude) {
+    SurfaceVertex v = surface[vid];
     VertexOut out;
-    float4 world = U.model * float4(p0 + extrude * n, 1.0);
+    float4 world = U.model * float4(v.position.xyz + extrude * v.smoothNormal.xyz, 1.0);
     out.position = U.projection * world;
-    out.normal = (U.model * float4(n, 0.0)).xyz;
+    out.normal = (U.model * float4(v.normal.xyz, 0.0)).xyz;
+    out.smoothNormal = (U.model * float4(v.smoothNormal.xyz, 0.0)).xyz;
     return out;
 }
 
 vertex VertexOut orb_vertex(uint vid [[vertex_id]],
-                            const device packed_float3 *positions [[buffer(0)]],
-                            constant Uniforms &U [[buffer(1)]],
-                            constant float4 *shape [[buffer(2)]],
-                            constant float4 *marks [[buffer(3)]],
-                            constant float4 *hover [[buffer(4)]]) {
-    return orbVertex(vid, positions, U, shape, marks, hover, 0.0);
+                            const device SurfaceVertex *surface [[buffer(6)]],
+                            constant Uniforms &U [[buffer(1)]]) {
+    return orbVertex(vid, surface, U, 0.0);
 }
 
-// The ink outline: the same surface pushed out along its normals, drawn with
-// its front faces culled. Only the rim of back faces that sticks out past the
-// orb survives the depth test, as a line round the silhouette.
+// The outer ink outline: the surface pushed out along its normals, drawn
+// with its front faces culled, so only the rim sticking out past the orb's
+// silhouette survives.
 vertex VertexOut orb_outline_vertex(uint vid [[vertex_id]],
-                                    const device packed_float3 *positions [[buffer(0)]],
-                                    constant Uniforms &U [[buffer(1)]],
-                                    constant float4 *shape [[buffer(2)]],
-                                    constant float4 *marks [[buffer(3)]],
-                                    constant float4 *hover [[buffer(4)]]) {
-    return orbVertex(vid, positions, U, shape, marks, hover, U.outline.x);
+                                    const device SurfaceVertex *surface [[buffer(6)]],
+                                    constant Uniforms &U [[buffer(1)]]) {
+    return orbVertex(vid, surface, U, U.outline.x);
+}
+
+// Interior lines: a thinner hull. Its rim lands on the orb where a spike's
+// edge passes in front of the body behind it.
+vertex VertexOut orb_line_vertex(uint vid [[vertex_id]],
+                                 const device SurfaceVertex *surface [[buffer(6)]],
+                                 constant Uniforms &U [[buffer(1)]]) {
+    return orbVertex(vid, surface, U, U.outline.z);
+}
+
+// How far `edge` is past `threshold`, eased over `softness` (fwidth units of
+// `edge`), so band edges are clean, one-pixel steps rather than jaggies.
+static float step01(float threshold, float edge, float softness) {
+    float w = max(fwidth(edge) * softness, 1e-5);
+    return smoothstep(threshold - w, threshold + w, edge);
 }
 
 // Cel shading: the light (ambient fill included) cut into hard bands, each a
@@ -301,16 +350,16 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
     float wrap = saturate((dot(n, l) + 0.3) / 1.3);
     float hemi = mix(0.55, 1.0, n.y * 0.5 + 0.5);
     float light = ambient * hemi + (1.0 - ambient) * wrap;
+    float soft = U.lines.z;
 
     int bands = int(U.cel.x);
     float tone = U.celTones[0];
     for (int i = 1; i < bands; i++) {
-        if (light >= U.celThresholds[i - 1]) { tone = U.celTones[i]; }
+        tone = mix(tone, U.celTones[i], step01(U.celThresholds[i - 1], light, soft));
     }
     float3 colour = base * tone;
-    if (dot(n, h) > U.cel.y && dot(n, l) > 0.0) {
-        colour = mix(base, float3(1.0), U.cel.z);
-    }
+    float spec = step01(U.cel.y, dot(n, h), soft) * step(0.0, dot(n, l));
+    colour = mix(colour, mix(base, float3(1.0), U.cel.z), spec);
     return saturate(colour);
 }
 
@@ -332,23 +381,85 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 
 // The theme's shading model. A new model is a new function and a new case here
 // (and in `ShadingModel` on the Swift side).
-static float3 shade(float3 n, float3 base, constant Uniforms &U) {
+static float3 shade(VertexOut in, float3 base, constant Uniforms &U) {
     switch (int(U.shading.x)) {
-        case 1: return celShade(n, base, U);
-        default: return smoothShade(n, base, U);
+        case 1: return celShade(normalize(in.smoothNormal), base, U);
+        default: return smoothShade(normalize(in.normal), base, U);
     }
 }
 
-fragment float4 orb_fragment(VertexOut in [[stage_in]],
-                             constant Uniforms &U [[buffer(1)]]) {
-    // Premultiplied alpha; the orb itself is fully opaque.
-    return float4(shade(normalize(in.normal), U.color.rgb, U), 1.0);
+static float3 inkColour(constant Uniforms &U) {
+    return saturate(U.color.rgb * U.cel.w);
 }
 
-// Ink: one flat dark orange, for the outlines of both the orb and the pins.
-fragment float4 ink_fragment(VertexOut in [[stage_in]],
-                             constant Uniforms &U [[buffer(1)]]) {
-    return float4(saturate(U.color.rgb * U.cel.w), 1.0);
+// The pin keeps its own red in every theme. Cel cuts it into the same bands
+// as the orb; smooth shading gives it a small, glossier highlight than the orb's.
+static float3 pinShade(VertexOut in, constant Uniforms &U) {
+    float3 n = normalize(in.normal);
+    if (int(U.shading.x) == 1) { return celShade(n, U.pin.rgb, U); }
+    float3 l = normalize(U.lightDir.xyz);
+    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
+    float wrap = saturate((dot(n, l) + 0.3) / 1.3);
+    float3 diffuse = U.pin.rgb * (0.45 + 0.55 * wrap);
+    float spec = pow(saturate(dot(n, h)), 24.0) * 0.25;
+    return saturate(diffuse + spec);
+}
+
+#if ORB_FETCH
+// Solids write their colour and, to attachment 1, their depth.
+struct SolidOut {
+    float4 colour [[color(0)]];
+    float depth [[color(1)]];
+};
+
+fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    // Premultiplied alpha; the orb itself is fully opaque.
+    return { float4(shade(in, U.color.rgb, U), 1.0), in.position.z };
+}
+
+fragment SolidOut pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    return { float4(pinShade(in, U), 1.0), in.position.z };
+}
+
+// The outer outline only where nothing solid was drawn: round the silhouette.
+fragment float4 outline_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                                 float solidDepth [[color(1)]]) {
+    if (solidDepth <= 1.0) { discard_fragment(); }
+    return float4(inkColour(U), 1.0);
+}
+
+// Interior lines only on the orb, where the edge stands in front of the
+// surface behind it by more than the threshold: a spike passing in front of
+// the body, not a shallow fold of the warble. They ease in over the fade, so
+// short fragments at a line's ends taper instead of leaving specks.
+fragment float4 line_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                              float4 under [[color(0)]], float solidDepth [[color(1)]]) {
+    if (solidDepth > 1.0) { discard_fragment(); }
+    float gap = (solidDepth - in.position.z) * U.outline.w;
+    float k = smoothstep(U.lines.x, U.lines.x + max(U.lines.y, 1e-5), gap);
+    if (k <= 0.0) { discard_fragment(); }
+    return float4(mix(under.rgb, inkColour(U), k), 1.0);
+}
+#else
+// Without framebuffer reads the hull can't tell the silhouette from the
+// interior: the outer outline also inks every fold it pokes through, and
+// there's no separate interior-line pass.
+fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    return float4(shade(in, U.color.rgb, U), 1.0);
+}
+
+fragment float4 pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    return float4(pinShade(in, U), 1.0);
+}
+
+fragment float4 outline_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    return float4(inkColour(U), 1.0);
+}
+#endif
+
+// Ink round the pins: always drawn, they're small and stand clear.
+fragment float4 ink_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
+    return float4(inkColour(U), 1.0);
 }
 
 // Pins: solid, never warbled. Each instance stands on its anchor at the
@@ -373,6 +484,7 @@ static VertexOut pinVertex(uint vid, uint iid, const device PinVertex *vertices,
     VertexOut out;
     out.position = U.projection * (U.model * float4(p + extrude * n, 1.0));
     out.normal = (U.model * float4(n, 0.0)).xyz;
+    out.smoothNormal = out.normal;
     return out;
 }
 
@@ -390,19 +502,5 @@ vertex VertexOut pin_outline_vertex(uint vid [[vertex_id]],
                                     constant Uniforms &U [[buffer(1)]],
                                     constant float4 *pins [[buffer(5)]]) {
     return pinVertex(vid, iid, vertices, U, pins, U.outline.y);
-}
-
-// The pin keeps its own red in every theme. Cel cuts it into the same bands
-// as the orb; smooth shading gives it a small, glossier highlight than the orb's.
-fragment float4 pin_fragment(VertexOut in [[stage_in]],
-                             constant Uniforms &U [[buffer(1)]]) {
-    float3 n = normalize(in.normal);
-    if (int(U.shading.x) == 1) { return float4(celShade(n, U.pin.rgb, U), 1.0); }
-    float3 l = normalize(U.lightDir.xyz);
-    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
-    float wrap = saturate((dot(n, l) + 0.3) / 1.3);
-    float3 diffuse = U.pin.rgb * (0.45 + 0.55 * wrap);
-    float spec = pow(saturate(dot(n, h)), 24.0) * 0.25;
-    return float4(saturate(diffuse + spec), 1.0);
 }
 """#

@@ -1,3 +1,4 @@
+import Foundation
 import Metal
 import simd
 
@@ -22,6 +23,7 @@ struct OrbUniforms {
     var celThresholds: SIMD4<Float>
     var celTones: SIMD4<Float>
     var outline: SIMD4<Float>
+    var lines: SIMD4<Float>
 }
 
 /// The shading models the fragment shader knows; must match `shade` there.
@@ -39,9 +41,15 @@ public enum OrbRendererError: Error {
 /// including the runtime shader compile.
 public final class OrbRenderer {
     public let device: MTLDevice
+    /// Whether this GPU can read the framebuffer in a fragment shader (Apple
+    /// GPUs). Without it, Cel's outline also inks shallow folds and there are
+    /// no separately controlled interior lines.
+    public let readsFramebuffer: Bool
+    private let surfacePipeline: MTLComputePipelineState
     private let pipeline: MTLRenderPipelineState
     private let pinPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
+    private let linePipeline: MTLRenderPipelineState?
     private let pinOutlinePipeline: MTLRenderPipelineState
     private let pinVertexBuffer: MTLBuffer
     private let pinIndexBuffer: MTLBuffer
@@ -50,6 +58,14 @@ public final class OrbRenderer {
     private let positionBuffer: MTLBuffer
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
+    private let vertexCount: Int
+    /// The displaced surface, filled once a frame by the `orb_surface` kernel
+    /// and read by the orb and its ink passes.
+    private let surfaceBuffer: MTLBuffer
+    /// Colour attachment 1: the solids' depth, for the ink passes to read.
+    /// Tile memory only, never stored.
+    private var solidDepth: MTLTexture?
+    static let solidDepthFormat: MTLPixelFormat = .r32Float
     private var spikeBases: [SpikeBase]
     /// The look and motion to draw. Can change between frames.
     public var theme: OrbTheme {
@@ -63,36 +79,57 @@ public final class OrbRenderer {
     /// Rings spreading from under the pointer. Finished ones are skipped.
     public var hoverRings: [HoverRing] = []
 
-    public init(
+    public convenience init(
         device: MTLDevice,
         colorPixelFormat: MTLPixelFormat,
         depthPixelFormat: MTLPixelFormat = .depth32Float,
         sampleCount: Int = 1,
         theme: OrbTheme = .default
     ) throws {
+        try self.init(
+            device: device, colorPixelFormat: colorPixelFormat, depthPixelFormat: depthPixelFormat,
+            sampleCount: sampleCount, theme: theme, readsFramebuffer: device.supportsFamily(.apple1))
+    }
+
+    /// `readsFramebuffer: false` forces the fallback for GPUs without
+    /// framebuffer reads, so tests can build it on any Mac.
+    init(
+        device: MTLDevice, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat,
+        sampleCount: Int, theme: OrbTheme, readsFramebuffer fetch: Bool
+    ) throws {
         self.device = device
         self.theme = theme
+        readsFramebuffer = fetch
 
-        let library = try device.makeLibrary(source: orbShaderSource, options: nil)
+        let options = MTLCompileOptions()
+        options.preprocessorMacros = ["ORB_FETCH": NSNumber(value: fetch ? 1 : 0)]
+        let library = try device.makeLibrary(source: orbShaderSource, options: options)
+        guard let surfaceFunction = library.makeFunction(name: "orb_surface") else {
+            throw OrbRendererError.resourceCreationFailed("surface kernel")
+        }
+        surfacePipeline = try device.makeComputePipelineState(function: surfaceFunction)
+
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.label = "Orb"
-        descriptor.vertexFunction = library.makeFunction(name: "orb_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "orb_fragment")
         descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
+        if fetch { descriptor.colorAttachments[1].pixelFormat = Self.solidDepthFormat }
         descriptor.depthAttachmentPixelFormat = depthPixelFormat
         descriptor.rasterSampleCount = sampleCount
-        pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        descriptor.label = "Pins"
-        descriptor.vertexFunction = library.makeFunction(name: "pin_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "pin_fragment")
-        pinPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        descriptor.label = "Pin outlines"
-        descriptor.vertexFunction = library.makeFunction(name: "pin_outline_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "ink_fragment")
-        pinOutlinePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
-        descriptor.label = "Outline"
-        descriptor.vertexFunction = library.makeFunction(name: "orb_outline_vertex")
-        outlinePipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        func make(_ label: String, _ vertex: String, _ fragment: String, writesDepthColour: Bool) throws
+            -> MTLRenderPipelineState
+        {
+            descriptor.label = label
+            descriptor.vertexFunction = library.makeFunction(name: vertex)
+            descriptor.fragmentFunction = library.makeFunction(name: fragment)
+            // Only the solids write the depth attachment; the ink passes read it.
+            if fetch { descriptor.colorAttachments[1].writeMask = writesDepthColour ? .all : [] }
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        pipeline = try make("Orb", "orb_vertex", "orb_fragment", writesDepthColour: true)
+        pinPipeline = try make("Pins", "pin_vertex", "pin_fragment", writesDepthColour: true)
+        outlinePipeline = try make("Outline", "orb_outline_vertex", "outline_fragment", writesDepthColour: false)
+        linePipeline = fetch
+            ? try make("Interior lines", "orb_line_vertex", "line_fragment", writesDepthColour: false) : nil
+        pinOutlinePipeline = try make("Pin outlines", "pin_outline_vertex", "ink_fragment", writesDepthColour: false)
 
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
@@ -105,14 +142,19 @@ public final class OrbRenderer {
         let mesh = OrbMesh.icosphere(subdivisions: OrbLook.meshSubdivisions)
         // packed_float3 on the GPU side: three tightly packed floats per vertex.
         let packed = mesh.positions.flatMap { [$0.x, $0.y, $0.z] }
+        vertexCount = mesh.positions.count
         guard
             let positionBuffer = device.makeBuffer(
                 bytes: packed, length: packed.count * MemoryLayout<Float>.stride),
             let indexBuffer = device.makeBuffer(
-                bytes: mesh.indices, length: mesh.indices.count * MemoryLayout<UInt32>.stride)
+                bytes: mesh.indices, length: mesh.indices.count * MemoryLayout<UInt32>.stride),
+            // Three float4s per vertex: position, normal, smoothed normal.
+            let surfaceBuffer = device.makeBuffer(
+                length: vertexCount * 3 * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate)
         else { throw OrbRendererError.resourceCreationFailed("mesh buffers") }
         self.positionBuffer = positionBuffer
         self.indexBuffer = indexBuffer
+        self.surfaceBuffer = surfaceBuffer
         indexCount = mesh.indices.count
 
         let pin = OrbMesh.pin()
@@ -142,12 +184,10 @@ public final class OrbRenderer {
         into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float,
         wallTime: Double? = nil, spinTime: Double? = nil
     ) {
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
-        encoder.label = "Orb"
         let drawnMarks = marks.prefix(OrbLook.maxMarks)
         // Per-frame shape data: two entries per spike (body, then tip), then
-        // two per drop. Small enough for setVertexBytes (under 4 KB), so no
-        // buffer juggling.
+        // two per drop. Small enough for setBytes (under 4 KB), so no buffer
+        // juggling.
         let shape = Self.shapeData(spikes: spikeBases, time: time, dropSpeed: theme.motion.dropSpeed)
         var spikes = shape.data
         let rings = hoverRings.filter { !$0.isOver(at: time) }.suffix(OrbLook.maxHoverRings)
@@ -161,17 +201,42 @@ public final class OrbRenderer {
         // Marks keep wall-clock time: their kicks are when questions were asked.
         var markData = drawnMarks.flatMap { $0.shaderData(at: wallTime ?? time) }
         if markData.isEmpty { markData = [.zero] }
+
+        // Displace the surface once, for the orb and its ink passes.
+        guard let compute = commandBuffer.makeComputeCommandEncoder() else { return }
+        compute.label = "Orb surface"
+        var count = UInt32(vertexCount)
+        compute.setComputePipelineState(surfacePipeline)
+        compute.setBuffer(positionBuffer, offset: 0, index: 0)
+        compute.setBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
+        compute.setBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
+        compute.setBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        compute.setBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
+        compute.setBuffer(surfaceBuffer, offset: 0, index: 6)
+        compute.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 7)
+        let width = min(surfacePipeline.maxTotalThreadsPerThreadgroup, 256)
+        compute.dispatchThreads(
+            MTLSize(width: vertexCount, height: 1, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
+        compute.endEncoding()
+
+        if readsFramebuffer, let target = pass.colorAttachments[0].texture {
+            pass.colorAttachments[1].texture = solidDepthTexture(matching: target)
+            pass.colorAttachments[1].loadAction = .clear
+            pass.colorAttachments[1].storeAction = .dontCare
+            // Further than any depth, so "nothing solid here" reads as > 1.
+            pass.colorAttachments[1].clearColor = MTLClearColor(red: 2, green: 0, blue: 0, alpha: 0)
+        }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.label = "Orb"
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
         // A tip that ever pokes past the depth range gets flattened instead
         // of cut open into a hole.
         encoder.setDepthClipMode(.clamp)
-        encoder.setVertexBuffer(positionBuffer, offset: 0, index: 0)
+        encoder.setVertexBuffer(surfaceBuffer, offset: 0, index: 6)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
-        encoder.setVertexBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
-        encoder.setVertexBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
-        encoder.setVertexBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
@@ -188,20 +253,26 @@ public final class OrbRenderer {
                 indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
         }
 
-        // Ink outlines (inverted hulls), for themes that have them: the
-        // surfaces again, pushed out along their normals, with the faces
-        // towards the viewer culled. Drawn after the solids, so the depth
-        // test keeps only the rim sticking out past them.
-        guard theme.outlineWidth > 0 else {
+        // Ink, for themes that have it: inverted hulls, the surfaces again
+        // pushed out along their normals with the faces towards the viewer
+        // culled. Drawn after the solids, so the depth test keeps only the rim
+        // sticking out past them: round the silhouette (the outer outline), and
+        // where a spike's edge stands in front of the body (interior lines).
+        guard case .cel(let cel) = theme.shading else {
             encoder.endEncoding()
             return
         }
         encoder.setCullMode(Self.outlineCullMode)
         encoder.setRenderPipelineState(outlinePipeline)
-        encoder.setVertexBuffer(positionBuffer, offset: 0, index: 0)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
+        if let linePipeline, cel.interiorLineWidth > 0 {
+            encoder.setRenderPipelineState(linePipeline)
+            encoder.drawIndexedPrimitives(
+                type: .triangle, indexCount: indexCount, indexType: .uint32,
+                indexBuffer: indexBuffer, indexBufferOffset: 0)
+        }
         if !pins.isEmpty {
             encoder.setRenderPipelineState(pinOutlinePipeline)
             encoder.setVertexBuffer(pinVertexBuffer, offset: 0, index: 0)
@@ -210,6 +281,23 @@ public final class OrbRenderer {
                 indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
         }
         encoder.endEncoding()
+    }
+
+    /// A tile-memory texture for the solids' depth, the size and sample count
+    /// of `target`, made again only when those change.
+    private func solidDepthTexture(matching target: MTLTexture) -> MTLTexture? {
+        if let solidDepth, solidDepth.width == target.width, solidDepth.height == target.height,
+           solidDepth.sampleCount == target.sampleCount {
+            return solidDepth
+        }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: Self.solidDepthFormat, width: target.width, height: target.height, mipmapped: false)
+        descriptor.textureType = target.sampleCount > 1 ? .type2DMultisample : .type2D
+        descriptor.sampleCount = target.sampleCount
+        descriptor.usage = [.renderTarget]
+        descriptor.storageMode = .memoryless
+        solidDepth = device.makeTexture(descriptor: descriptor)
+        return solidDepth
     }
 
     /// Which faces the outline hulls drop: the ones facing the viewer, given
@@ -284,7 +372,7 @@ public final class OrbRenderer {
         // Spikes are only evaluated within this reach of their axis: their
         // widest body, with every width multiplier at its maximum.
         let widestSpike = OrbLook.spikeWidth * (1 + OrbLook.spikeWidthVariation)
-            * (1 + OrbLook.spikeWidthBreath) * (1 + OrbLook.flankRingAmount)
+            * (1 + OrbLook.spikeWidthBreath) * (1 + motion.flankRingAmount)
         let spikeReachCos = cos(min(2.5 * widestSpike, .pi))
 
         return OrbUniforms(
@@ -292,12 +380,12 @@ public final class OrbRenderer {
             projection: projection,
             spike: [OrbLook.spikeHeight, OrbLook.spikeWidth, OrbLook.spikeTipNarrowness, OrbLook.spikeTipShare],
             flankRing: [
-                spikeReachCos, OrbLook.flankRingAmount, 2 * .pi / OrbLook.flankRingLength,
+                spikeReachCos, motion.flankRingAmount, 2 * .pi / OrbLook.flankRingLength,
                 wavePhase(time: time, speed: motion.flankRingSpeed, length: OrbLook.flankRingLength),
             ],
             warble: [motion.warbleAmplitude, motion.warbleSpeed, OrbLook.warbleScale, warbleTime],
             warbleDetail: [
-                Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, OrbLook.warbleGain,
+                Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, motion.warbleGain,
                 OrbLook.warbleOctaveSpeedup,
             ],
             flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(dropCount), OrbLook.flankRingReach],
@@ -310,7 +398,9 @@ public final class OrbRenderer {
             material: [0, 0, theme.ambient, Float(spikeCount)],
             color: SIMD4<Float>(theme.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),
-            shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero, outline: .zero
+            shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero,
+            // Depth runs 0...1 across 2 × maxRadius object units.
+            outline: [0, 0, 0, 2 * r], lines: .zero
         ).with(shading: theme.shading)
     }
 
@@ -342,7 +432,8 @@ extension OrbUniforms {
             u.cel = [Float(cel.bandCount), cel.specularCutoff, cel.specularTone, cel.outlineTone]
             u.celThresholds = OrbRenderer.padded(cel.bandThresholds, with: 2)
             u.celTones = OrbRenderer.padded(cel.bandTones, with: 1)
-            u.outline = [cel.outlineWidth, cel.pinOutlineWidth, 0, 0]
+            u.outline = [cel.outlineWidth, cel.pinOutlineWidth, cel.interiorLineWidth, u.outline.w]
+            u.lines = [cel.interiorLineThreshold, cel.interiorLineFade, cel.edgeSoftness, 0]
         }
         return u
     }
@@ -443,8 +534,11 @@ struct SpikeBase {
 extension OrbRenderer {
     /// Renders one frame into a new BGRA8 texture that the CPU can read, with a
     /// fully transparent background. Used by the offscreen-render test.
+    /// - Parameter sampleCount: multisampling, as the app uses (4); must match
+    ///   the renderer's. The result is the resolved, single-sample image.
     public func renderOffscreen(
-        width: Int, height: Int, time: Double, wallTime: Double? = nil, spinTime: Double? = nil
+        width: Int, height: Int, time: Double, wallTime: Double? = nil, spinTime: Double? = nil,
+        sampleCount: Int = 1
     ) throws -> MTLTexture {
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
@@ -454,18 +548,35 @@ extension OrbRenderer {
             pixelFormat: .depth32Float, width: width, height: height, mipmapped: false)
         depthDescriptor.usage = [.renderTarget]
         depthDescriptor.storageMode = .private
+        let multisample = sampleCount > 1
+        if multisample {
+            depthDescriptor.textureType = .type2DMultisample
+            depthDescriptor.sampleCount = sampleCount
+        }
+        let samplesDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        samplesDescriptor.textureType = .type2DMultisample
+        samplesDescriptor.sampleCount = max(sampleCount, 1)
+        samplesDescriptor.usage = [.renderTarget]
+        samplesDescriptor.storageMode = .private
 
         guard
             let color = device.makeTexture(descriptor: colorDescriptor),
             let depth = device.makeTexture(descriptor: depthDescriptor),
+            let samples = multisample ? device.makeTexture(descriptor: samplesDescriptor) : color,
             let queue = device.makeCommandQueue(),
             let commandBuffer = queue.makeCommandBuffer()
         else { throw OrbRendererError.resourceCreationFailed("offscreen targets") }
 
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = color
+        pass.colorAttachments[0].texture = samples
         pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
+        if multisample {
+            pass.colorAttachments[0].resolveTexture = color
+            pass.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            pass.colorAttachments[0].storeAction = .store
+        }
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
