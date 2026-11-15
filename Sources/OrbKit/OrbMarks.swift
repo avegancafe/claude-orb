@@ -21,10 +21,12 @@ public struct Mark: Equatable, Sendable {
     /// When the current wait started, on the same clock; nil unless waiting.
     /// From then on the peak keeps getting small kicks: its twitch.
     public var waitingSince: Double?
+    /// The session the marks belong to, so a click on its pin can find it.
+    public var sessionID: String
 
     public init(
         anchor: SIMD3<Float>, peakHeight: Float, valleyDepth: Float, liveState: LiveState, phase: Float,
-        questionTimes: [Double] = [], waitingSince: Double? = nil
+        questionTimes: [Double] = [], waitingSince: Double? = nil, sessionID: String = ""
     ) {
         self.anchor = anchor
         self.peakHeight = peakHeight
@@ -33,6 +35,7 @@ public struct Mark: Equatable, Sendable {
         self.phase = phase
         self.questionTimes = questionTimes
         self.waitingSince = waitingSince
+        self.sessionID = sessionID
     }
 
     /// This peak's spring: the same physics as the spikes, tuned per session.
@@ -119,7 +122,8 @@ public enum OrbMarks {
                 liveState: session.liveState, phase: phase,
                 // Older questions have long since rung down.
                 questionTimes: session.questionTimes.suffix(4).map(\.timeIntervalSinceReferenceDate),
-                waitingSince: waiting?.timeIntervalSinceReferenceDate)
+                waitingSince: waiting?.timeIntervalSinceReferenceDate,
+                sessionID: session.id)
         }
     }
 }

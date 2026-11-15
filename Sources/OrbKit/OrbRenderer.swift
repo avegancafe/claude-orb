@@ -12,6 +12,8 @@ struct OrbUniforms {
     var flow: SIMD4<Float>
     var drop: SIMD4<Float>
     var marks: SIMD4<Float>
+    var pin: SIMD4<Float>
+    var hover: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -27,6 +29,10 @@ public enum OrbRendererError: Error {
 public final class OrbRenderer {
     public let device: MTLDevice
     private let pipeline: MTLRenderPipelineState
+    private let pinPipeline: MTLRenderPipelineState
+    private let pinVertexBuffer: MTLBuffer
+    private let pinIndexBuffer: MTLBuffer
+    private let pinIndexCount: Int
     private let depthState: MTLDepthStencilState
     private let positionBuffer: MTLBuffer
     private let indexBuffer: MTLBuffer
@@ -35,6 +41,8 @@ public final class OrbRenderer {
     /// Peaks and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
+    /// Rings spreading from under the pointer. Finished ones are skipped.
+    public var hoverRings: [HoverRing] = []
 
     public init(
         device: MTLDevice,
@@ -53,6 +61,10 @@ public final class OrbRenderer {
         descriptor.depthAttachmentPixelFormat = depthPixelFormat
         descriptor.rasterSampleCount = sampleCount
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.label = "Pins"
+        descriptor.vertexFunction = library.makeFunction(name: "pin_vertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "pin_fragment")
+        pinPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
 
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
@@ -75,6 +87,17 @@ public final class OrbRenderer {
         self.indexBuffer = indexBuffer
         indexCount = mesh.indices.count
 
+        let pin = OrbMesh.pin()
+        guard
+            let pinVertexBuffer = device.makeBuffer(
+                bytes: pin.vertices, length: pin.vertices.count * MemoryLayout<Float>.stride),
+            let pinIndexBuffer = device.makeBuffer(
+                bytes: pin.indices, length: pin.indices.count * MemoryLayout<UInt32>.stride)
+        else { throw OrbRendererError.resourceCreationFailed("pin buffers") }
+        self.pinVertexBuffer = pinVertexBuffer
+        self.pinIndexBuffer = pinIndexBuffer
+        pinIndexCount = pin.indices.count
+
         spikeBases = SpikeBase.make(count: OrbLook.spikeCount)
     }
 
@@ -85,9 +108,11 @@ public final class OrbRenderer {
     ///   - aspect: drawable width / height.
     ///   - wallTime: now, in seconds since the reference date, the clock marks'
     ///     kicks are on. Leave it out to use `time` (offscreen renders, tests).
+    ///   - spinTime: the clock the rotation runs on, which the app holds still
+    ///     while a peek is open. Leave it out to spin with `time`.
     public func encode(
         into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float,
-        wallTime: Double? = nil
+        wallTime: Double? = nil, spinTime: Double? = nil
     ) {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "Orb"
@@ -97,9 +122,13 @@ public final class OrbRenderer {
         // buffer juggling.
         let shape = Self.shapeData(spikes: spikeBases, time: time)
         var spikes = shape.data
+        let rings = hoverRings.filter { !$0.isOver(at: time) }.suffix(OrbLook.maxHoverRings)
+        var hoverData = rings.flatMap { $0.shaderData(at: time) }
+        if hoverData.isEmpty { hoverData = [.zero] }
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, spikeCount: spikeBases.count, dropCount: shape.dropCount,
-            markCount: drawnMarks.count)
+            markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime)
+        var pins = OrbPins.instanceData(Array(drawnMarks))
         // Three entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         // Marks keep wall-clock time: their kicks are when questions were asked.
         var markData = drawnMarks.flatMap { $0.shaderData(at: wallTime ?? time) }
@@ -114,10 +143,22 @@ public final class OrbRenderer {
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.setVertexBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.setVertexBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        encoder.setVertexBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
+
+        // Pins: their own solid geometry, drawn into the same depth buffer so
+        // the ball hides the ones behind it. Never displaced by the surface.
+        if !pins.isEmpty {
+            encoder.setRenderPipelineState(pinPipeline)
+            encoder.setVertexBuffer(pinVertexBuffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&pins, length: pins.count * MemoryLayout<SIMD4<Float>>.stride, index: 5)
+            encoder.drawIndexedPrimitives(
+                type: .triangle, indexCount: pinIndexCount, indexType: .uint32,
+                indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
+        }
         encoder.endEncoding()
     }
 
@@ -125,7 +166,7 @@ public final class OrbRenderer {
     /// on screen at `time` (+z towards the viewer). For placing anchors where
     /// a test or a snapshot can see them.
     public static func objectDirection(forView direction: SIMD3<Float>, time: Double) -> SIMD3<Float> {
-        let model = uniforms(time: time, aspect: 1, spikeCount: 0, dropCount: 0).model
+        let model = modelMatrix(spinTime: time)
         let world = SIMD4<Float>(simd_normalize(direction), 0)
         let object = model.transpose * world  // a rotation: its inverse is its transpose
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
@@ -151,12 +192,18 @@ public final class OrbRenderer {
         return (data.isEmpty ? [.zero] : data, aliveDrops.count)
     }
 
-    static func uniforms(
-        time: Double, aspect: Float, spikeCount: Int, dropCount: Int, markCount: Int = 0
-    ) -> OrbUniforms {
-        let spin = Float(time.truncatingRemainder(dividingBy: 2 * .pi / Double(OrbLook.rotationSpeed)))
+    /// The orb's spin and tilt at `spinTime`: object space to view space.
+    static func modelMatrix(spinTime: Double) -> simd_float4x4 {
+        let spin = Float(spinTime.truncatingRemainder(dividingBy: 2 * .pi / Double(OrbLook.rotationSpeed)))
             * OrbLook.rotationSpeed
-        let model = rotationX(OrbLook.axisTilt) * rotationY(spin)
+        return rotationX(OrbLook.axisTilt) * rotationY(spin)
+    }
+
+    static func uniforms(
+        time: Double, aspect: Float, spikeCount: Int, dropCount: Int, markCount: Int = 0, hoverCount: Int = 0,
+        spinTime: Double? = nil
+    ) -> OrbUniforms {
+        let model = modelMatrix(spinTime: spinTime ?? time)
 
         // Orthographic: the farthest spike tip reaches `viewFill` of the view's
         // half-extent along its shorter side. Nearer points get smaller depth.
@@ -199,6 +246,8 @@ public final class OrbRenderer {
             marks: [
                 Float(markCount), 2 * .pi / OrbLook.valleyRippleLength, OrbLook.peakWidth, OrbLook.valleyWidth,
             ],
+            pin: SIMD4<Float>(OrbLook.pinColor, 0),
+            hover: [Float(hoverCount), OrbLook.hoverRingWidth, 0, 0],
             material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, Float(spikeCount)],
             color: SIMD4<Float>(OrbLook.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0)

@@ -13,11 +13,19 @@ final class OrbView: MTKView, MTKViewDelegate {
     private var lastMarkRefresh: CFTimeInterval = -.infinity
     private static let markRefreshInterval: CFTimeInterval = 1
 
-    /// True while the peek is open. The orb's rotation should hold while it's
-    /// set (so the pin stays under the peek's arrow) and the warble carries on.
-    /// Set by the app; the renderer side (marks, pins) reads it to pause its
-    /// spin clock. Nothing reads it yet.
+    /// True while the peek is open. The orb's rotation holds while it's set
+    /// (so the pin stays under the peek's arrow); the warble and ripples carry on.
     var pausesRotation = false
+    /// Called when a click (no drag) lands on a pin, with the pin's session
+    /// and a small rect round its head in this view's coordinates.
+    var onPinClicked: ((String, NSRect) -> Void)?
+
+    /// The clock the spin runs on: it stands still while `pausesRotation` is set.
+    private var spinTime: Double = 0
+    private var lastFrameTime: CFTimeInterval?
+    /// Rings spreading from under the pointer, and when the last one started.
+    private var hoverRings: [HoverRing] = []
+    private var lastHoverRingTime = -Double.infinity
 
     private let renderer: OrbRenderer
     private let commandQueue: MTLCommandQueue
@@ -83,12 +91,17 @@ final class OrbView: MTKView, MTKViewDelegate {
             renderer.marks = markSource(Date())
             lastMarkRefresh = now
         }
+        if let lastFrameTime, !pausesRotation { spinTime += now - lastFrameTime }
+        lastFrameTime = now
+        let time = now - startTime
+        updateHoverRings(at: time)
         let size = drawableSize
         renderer.encode(
             into: commandBuffer, pass: pass,
-            time: now - startTime,
+            time: time,
             aspect: Float(size.width / max(size.height, 1)),
-            wallTime: Date().timeIntervalSinceReferenceDate)
+            wallTime: Date().timeIntervalSinceReferenceDate,
+            spinTime: spinTime)
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }
@@ -103,7 +116,8 @@ final class OrbView: MTKView, MTKViewDelegate {
         guard let window, mouseDownLocation == nil else { return }  // never flip mid-drag
         let inWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
         let inView = convert(inWindow, from: nil)
-        let ignore = !OrbGeometry.isOnBall(inView, viewSize: bounds.size)
+        // Pins can stand out past the ball's clickable disc.
+        let ignore = !OrbGeometry.isOnBall(inView, viewSize: bounds.size) && pin(at: inView) == nil
         if window.ignoresMouseEvents != ignore {
             window.ignoresMouseEvents = ignore
         }
@@ -146,6 +160,36 @@ final class OrbView: MTKView, MTKViewDelegate {
         if isDragging {
             onMoved?()
         }
-        // A click that didn't move: nothing to do yet. Pins and the peek come later.
+        // A click that didn't move: open the peek if it landed on a pin.
+        if !isDragging, let window {
+            let inView = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            if let spot = pin(at: inView) {
+                let r = spot.hitRadius / 2
+                onPinClicked?(spot.sessionID, NSRect(x: spot.centre.x - r, y: spot.centre.y - r, width: 2 * r, height: 2 * r))
+            }
+        }
+    }
+
+    // MARK: Pins and the hover ripple
+
+    /// The pin under `point` (this view's coordinates), if any.
+    private func pin(at point: NSPoint) -> PinSpot? {
+        OrbPins.hit(point, marks: renderer.marks, spinTime: spinTime, viewSize: bounds.size)
+    }
+
+    /// While the pointer rests on the ball, starts a ring under it every
+    /// `hoverRingInterval`, and forgets rings that have finished.
+    private func updateHoverRings(at time: Double) {
+        hoverRings.removeAll { $0.isOver(at: time) }
+        defer { renderer.hoverRings = hoverRings }
+        guard let window, time - lastHoverRingTime >= OrbLook.hoverRingInterval else { return }
+        let inView = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        guard
+            OrbGeometry.isOnBall(inView, viewSize: bounds.size),
+            let origin = OrbPins.surfaceDirection(at: inView, spinTime: spinTime, viewSize: bounds.size)
+        else { return }
+        hoverRings.append(HoverRing(origin: origin, startTime: time))
+        if hoverRings.count > OrbLook.maxHoverRings { hoverRings.removeFirst() }
+        lastHoverRingTime = time
     }
 }
