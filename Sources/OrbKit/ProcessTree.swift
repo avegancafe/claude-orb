@@ -8,6 +8,14 @@ import Foundation
 /// On a typical Mac the chain is `claude ← disclaimer ← Claude` (the desktop
 /// app) or `claude ← fish ← login ← <terminal>`.
 public enum ProcessTree {
+    /// Whether process `pid` is still running: `kill(pid, 0)` delivers no
+    /// signal, it only checks. ESRCH means it's gone; any other answer
+    /// (including EPERM, a process we may not signal) means it's there.
+    public static func isRunning(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno != ESRCH
+    }
+
     /// Stops runaway walks: real chains are a handful of processes deep.
     public static let maximumDepth = 32
 

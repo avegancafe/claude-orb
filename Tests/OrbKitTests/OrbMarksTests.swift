@@ -77,10 +77,15 @@ struct OrbMarksTests {
         for (a, b) in zip(marks, marks.dropFirst()) { #expect(a.valley >= b.valley) }
     }
 
-    @Test func fadedMarksDropOutButLiveOnesStay() {
+    @Test func fadedMarksDropOutButOngoingOnesStay() {
         let ancient = 30 * OrbLook.erosionHalfLife
-        let gone = OrbMarks.marks(from: [Self.session("old", idle: ancient)], now: Self.now)
+        var ended = Self.session("old", idle: ancient)
+        ended.endedAt = ended.lastEventAt
+        let gone = OrbMarks.marks(from: [ended], now: Self.now)
         #expect(gone.isEmpty)
+        // Still open (done with its turn, not ended): its tower stays.
+        let open = OrbMarks.marks(from: [Self.session("open", idle: ancient)], now: Self.now)
+        #expect(open.count == 1 && open[0].hasMagnet)
         let waiting = OrbMarks.marks(from: [Self.session("w", idle: ancient, state: .waiting)], now: Self.now)
         #expect(waiting.count == 1)
     }
@@ -100,11 +105,31 @@ struct OrbMarksTests {
         Mark(anchor: [0, 0, 1], pull: 0.4, valley: 0.05, liveState: state, phase: phase, workTimes: work)
     }
 
-    @Test func onlyOngoingSessionsHaveAMagnet() {
+    @Test func aMagnetLastsUntilTheSessionEnds() {
+        // Through every turn and the pauses between them...
         #expect(Self.mark(.working).hasMagnet)
         #expect(Self.mark(.waiting).hasMagnet)
-        #expect(!Self.mark(.done).hasMagnet)
-        #expect(Self.mark(.done).target(at: 10) == 0)
+        #expect(Self.mark(.done).hasMagnet)
+        // ...until it ends.
+        var ended = Self.mark(.done)
+        ended.ended = true
+        #expect(!ended.hasMagnet)
+        #expect(ended.target(at: 10) == 0)
+    }
+
+    @Test func betweenTurnsTheMagnetFluttersOnlyGently() {
+        let idle = Self.mark(.done)
+        for t in stride(from: 0.0, to: 120, by: 0.1) {
+            #expect(abs(idle.target(at: t) - 0.4) <= 0.4 * OrbLook.idleFlutterAmount + 1e-6)
+        }
+        #expect(OrbLook.idleFlutterAmount < OrbLook.flutterAmount / 2)
+    }
+
+    @Test func sessionsHandWhetherTheyEndedToTheirMark() throws {
+        var s = Self.session("e")
+        #expect(try #require(OrbMarks.marks(from: [s], now: Self.now).first).ended == false)
+        s.endedAt = Self.now
+        #expect(try #require(OrbMarks.marks(from: [s], now: Self.now).first).ended)
     }
 
     @Test func aMagnetPullsRoundItsBaseFlutteringWithinBounds() {

@@ -148,7 +148,7 @@ public final class OrbFluid {
         for id in towers.keys where !seen.contains(id) {
             let tower = towers[id]!
             if abs(tower.height) > 1e-3 || abs(tower.speed) > 1e-3 {
-                towers[id]!.mark.liveState = .done
+                towers[id]!.mark.ended = true
                 lingering.insert(id)
             } else {
                 towers[id] = nil
@@ -311,6 +311,10 @@ public final class OrbFluid {
         }
         return total > 0 ? weighted / total : 0
     }
+
+    /// Starts again at rest at the next `advance`, whatever the time: for
+    /// when the marks first arrive, so sessions already open stand still.
+    public func restart() { time = nil }
 
     /// Sets the waves directly, for tests.
     func setWaves(height newHeight: [Float], speed newSpeed: [Float]) {

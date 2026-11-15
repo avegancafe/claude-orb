@@ -6,7 +6,8 @@ public enum LiveState: String, Equatable, Sendable {
     case waiting
     /// The session is working: rings ripple out from its tower's foot.
     case working
-    /// The session has stopped: its tower has snapped back to a valley.
+    /// The session has finished its turn: its tower stands quietly. Whether
+    /// it has also ended (and its tower snapped back) is `endedAt`.
     case done
 }
 
@@ -24,7 +25,8 @@ public struct OrbSession: Equatable, Sendable {
     /// at today's timestamps. After a load from history, events at or before
     /// it are already counted (see `SessionStore.seed(from:)`).
     public var lastEventNanos: UInt64 = 0
-    /// Set by SessionEnd; cleared if the session is resumed.
+    /// When the session ended: SessionEnd, its process gone, or a long
+    /// silence (see `SessionStore.tick`). Cleared if the session is resumed.
     public var endedAt: Date?
     public var liveState: LiveState
     /// The point on the orb's surface (a unit vector) where this session's

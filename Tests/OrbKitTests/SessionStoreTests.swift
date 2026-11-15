@@ -171,6 +171,49 @@ struct SessionStoreTests {
         #expect(state(store) == .working)
     }
 
+    @Test func aSessionWhoseProcessHasGoneEnds() {
+        var store = SessionStore()
+        store.apply(event("PreToolUse", "Bash", at: 0, ppid: 4242))
+        store.apply(event("PreToolUse", "Bash", at: 0, session: "s2", ppid: 5151))
+        // Its process still running: still going.
+        #expect(store.tick(now: Self.date(5), isRunning: { _ in true }).isEmpty)
+        #expect(store.sessions["s1"]?.endedAt == nil)
+        // Then 4242 goes away (a crash, a closed terminal): s1 ends now.
+        let changes = store.tick(now: Self.date(15), isRunning: { $0 != 4242 })
+        #expect(store.sessions["s1"]?.endedAt == Self.date(15))
+        #expect(state(store) == .done)
+        #expect(changes == [LiveStateChange(sessionID: "s1", from: .working, to: .done, at: Self.date(15))])
+        #expect(store.sessions["s2"]?.endedAt == nil)
+        // Already ended: no change the next time round.
+        #expect(store.tick(now: Self.date(25), isRunning: { $0 != 4242 }).isEmpty)
+    }
+
+    @Test func aSessionSilentForTooLongEnds() {
+        var store = SessionStore()
+        // No known process: only the silence can end it.
+        store.apply(event("Stop", at: 0, ppid: 0))
+        let limit = SessionStore.silenceLimit
+        store.tick(now: Self.date(limit - 1), isRunning: { _ in false })
+        #expect(store.sessions["s1"]?.endedAt == nil)
+        store.tick(now: Self.date(limit + 60), isRunning: { _ in false })
+        #expect(store.sessions["s1"]?.endedAt == Self.date(limit))
+    }
+
+    @Test func aWaitingSessionWhoseProcessHasGoneStopsWaiting() {
+        var store = SessionStore()
+        store.apply(event("PreToolUse", "AskUserQuestion", at: 0, ppid: 4242))
+        store.tick(now: Self.date(10), isRunning: { _ in false })
+        #expect(state(store) == .done)
+        #expect(store.sessions["s1"]?.waitingSince == nil)
+        #expect(store.sessions["s1"]?.endedAt != nil)
+    }
+
+    @Test func theProcessCheckerSeesThisProcessAndNotANonsensePID() {
+        #expect(ProcessTree.isRunning(getpid()))
+        #expect(!ProcessTree.isRunning(0))
+        #expect(!ProcessTree.isRunning(99_999_999))
+    }
+
     @Test func waitingDoesntTimeOut() {
         var store = SessionStore()
         store.apply(event("PreToolUse", "AskUserQuestion", at: 0))
