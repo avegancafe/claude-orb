@@ -90,6 +90,8 @@ public final class OrbRenderer {
     /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
+    /// The whole orb's trembling while a session waits.
+    public private(set) var anticipation = Anticipation()
 
     public convenience init(
         device: MTLDevice,
@@ -236,6 +238,11 @@ public final class OrbRenderer {
         let squash = fluid.bodySquash()
         uniforms.model = uniforms.model * simd_float4x4(columns: (
             SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
+        // Anticipation: the whole body trembles (in view space, after the
+        // spin) while a session waits; on the marks' clock, so it's on twos
+        // in Cel. Pins and bubbles ride along.
+        anticipation.advance(to: wallTime ?? time, marks: drawnMarks)
+        uniforms.model = anticipation.transform(at: wallTime ?? time, style: theme.anticipation) * uniforms.model
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {

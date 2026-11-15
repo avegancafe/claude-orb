@@ -9,7 +9,8 @@
 // average, to check a look change against the all-day budget. With
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
 // waiting (with its red pin), working, done, and done four days ago
-// (eroded).
+// (eroded). `--demo-anticipation` plays the 1.5 s before the frame first, so
+// a waiting session's anticipation tremble has eased in fully.
 // `--theme cel` picks a theme (default ferrofluid); a stepped theme's time is
 // held to the start of its step, as the app does.
 //
@@ -37,6 +38,7 @@ import simd
 import UniformTypeIdentifiers
 
 let demoMarks = CommandLine.arguments.contains("--demo-marks")
+let warmAnticipation = CommandLine.arguments.contains("--demo-anticipation")
 var themeID = OrbTheme.default.id
 var rest = Array(CommandLine.arguments)
 if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
@@ -88,6 +90,14 @@ default:
     exit(2)
 }
 let spinTime = frameTime + Double(extraSpin * .pi / 180 / theme.motion.rotationSpeed)
+if warmAnticipation {
+    // Anticipation eases in over about a second: play the 1.5 s before the
+    // frame (small and quick) so a waiting session's tremble is in full swing.
+    for k in stride(from: 90, to: 0, by: -2) {
+        let ago = Double(k) / 60
+        _ = try renderer.renderOffscreen(width: 64, height: 64, time: frameTime - ago, spinTime: spinTime - ago)
+    }
+}
 let texture = try renderer.renderOffscreen(width: side, height: side, time: frameTime, spinTime: spinTime)
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
