@@ -209,6 +209,39 @@ public enum OrbLook {
     /// Working: how fast the rings spread outwards, in radians per second.
     public static let valleyRippleSpeed: Float = 0.06
 
+    // MARK: Pins and the hover ripple
+
+    // PROVISIONAL: "How do sessions shape the terrain?"
+
+    /// The pin's colour, Anthropic red (#C8402A, non-linear RGB, 0...1). The
+    /// only colour on the orb that isn't orange.
+    public static let pinColor = SIMD3<Float>(200, 64, 42) / 255
+    /// Length of a pin's stem above its peak, as a fraction of the core radius.
+    public static let pinStemLength: Float = 0.34
+    /// Radius of a pin's stem, as a fraction of the core radius.
+    public static let pinStemRadius: Float = 0.012
+    /// Radius of a pin's ball head, as a fraction of the core radius.
+    public static let pinHeadRadius: Float = 0.055
+    /// Smallest clickable radius round a pin's head, in points, so a small orb's
+    /// pins stay easy to hit.
+    public static let pinHitRadius: Double = 9
+
+    /// Hover ripple: height of the ring spreading from under the pointer, as a
+    /// fraction of the core radius. One crisp crest, unlike a working valley's
+    /// fine, many-ringed ripple.
+    public static let hoverRingAmplitude: Float = 0.05
+    /// Hover ripple: half-width of the ring's crest, in radians.
+    public static let hoverRingWidth: Float = 0.09
+    /// Hover ripple: how fast a ring spreads, in radians per second. Much
+    /// faster than any other ripple on the orb.
+    public static let hoverRingSpeed: Float = 1.1
+    /// Hover ripple: how long one ring lasts, in seconds.
+    public static let hoverRingLifetime: Double = 1.5
+    /// Hover ripple: seconds between rings while the pointer rests on the ball.
+    public static let hoverRingInterval: Double = 0.8
+    /// Most hover rings alive at once.
+    public static let maxHoverRings = 3
+
     // MARK: Rendering budget
 
     /// Icosphere subdivision level. 6 gives about 41k vertices, enough for
@@ -244,7 +277,7 @@ public enum OrbGeometry {
         // Marks clear the spikes around them and peaks stay below the tallest
         // spike, so only a working valley's ripple can add height.
         let peak = OrbLook.peakMaxHeight * (1 + OrbLook.peakBounceLimit)
-        let terrain = max(tallestSpike, peak) + OrbLook.valleyRippleAmplitude
+        let terrain = max(tallestSpike, peak) + OrbLook.valleyRippleAmplitude + OrbLook.hoverRingAmplitude
         return 1 + terrain + OrbLook.warbleAmplitude * warbleLayers * 1.5 + drops
     }
 

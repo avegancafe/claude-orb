@@ -8,7 +8,8 @@
 // 720). With a frame count, it also times that many frames and prints the
 // average, to check a look change against the all-day budget. With
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
-// waiting, working, done, and done four days ago (eroded).
+// waiting (with its red pin), working, done, and done four days ago
+// (eroded). With `--demo-hover`, a hover ripple spreads from the middle.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -17,7 +18,8 @@ import OrbKit
 import UniformTypeIdentifiers
 
 let demoMarks = CommandLine.arguments.contains("--demo-marks")
-let args = CommandLine.arguments.filter { $0 != "--demo-marks" }
+let demoHover = CommandLine.arguments.contains("--demo-hover")
+let args = CommandLine.arguments.filter { !$0.hasPrefix("--demo-") }
 guard args.count >= 2 else {
     FileHandle.standardError.write("usage: OrbSnapshot <out.png> [time] [size]\n".data(using: .utf8)!)
     exit(2)
@@ -32,6 +34,10 @@ guard let device = MTLCreateSystemDefaultDevice() else {
 }
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
 if demoMarks { renderer.marks = demoSessionMarks(at: time) }
+if demoHover {
+    let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
+    renderer.hoverRings = [HoverRing(origin: middle, startTime: time - 0.35)]
+}
 let texture = try renderer.renderOffscreen(width: side, height: side, time: time)
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
