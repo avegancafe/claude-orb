@@ -178,6 +178,8 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public var framesPerSecond: Int
     /// How wide towers are, as a multiple of `OrbLook.towerWidth`.
     public var towerWidthScale: Float = 1
+    /// How the whole body trembles while a session waits (`Anticipation`).
+    public var anticipation: Anticipation.Style = .standard
 
     /// The ink outline's thickness at its widest, 0 for a theme without one.
     public var outlineWidth: Float {
@@ -237,7 +239,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             restBreath: OrbLook.jellyRestBreath, jiggleFullSpeed: OrbLook.jellyJiggleFullSpeed,
             sparkleDensity: OrbLook.jellySparkleDensity, sparkleCell: OrbLook.jellySparkleCell,
             sparkleLift: OrbLook.jellySparkleLift)),
-        motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+        motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond, anticipation: .jelly)
 
     /// A deep-violet sea urchin, printed: risograph halftone over drifting
     /// underwater caustics.
@@ -259,7 +261,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
                 growth: OrbLook.urchinBubbleGrowth, minFacing: OrbLook.urchinBubbleMinFacing),
             bubbleRing: OrbLook.urchinBubbleRing)),
         motion: .urchin, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond,
-        towerWidthScale: OrbLook.urchinSpineWidthScale)
+        towerWidthScale: OrbLook.urchinSpineWidthScale, anticipation: .urchin)
 
     /// Every theme, in menu order.
     public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy, .jelly, .urchin]

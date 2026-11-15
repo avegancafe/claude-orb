@@ -446,6 +446,29 @@ public enum OrbLook {
     /// radians: they move only the bare surface, never a tower or valley.
     public static let markClearance: Float = 0.36
 
+    // MARK: Anticipation (the whole orb trembling while a session waits)
+
+    /// The jitter at full strength, as a share of the orb's radius.
+    public static let anticipationAmplitude: Float = 0.012
+    /// How fast it jitters, in Hz (smooth noise at this rate, not a sine).
+    public static let anticipationRate: Float = 11
+    /// The micro-turn at full strength, in radians (about 0.6°).
+    public static let anticipationRotation: Float = 0.011
+    /// A faint squash at full strength, a share of the radius.
+    public static let anticipationSquash: Float = 0.006
+    /// Strength grows by this for each waiting session past the first...
+    public static let anticipationPerSession: Float = 0.15
+    /// ...and by up to this as the longest wait reaches `anticipationFullWait`
+    /// seconds...
+    public static let anticipationForWait: Float = 0.3
+    public static let anticipationFullWait: Double = 300
+    /// ...but never past this (1 is one session that has just started waiting).
+    public static let anticipationMaxLevel: Float = 1.6
+    /// Easing time constants (seconds): in over about a second (to 95% in
+    /// three of these), out a little slower.
+    public static let anticipationEaseIn: Double = 0.33
+    public static let anticipationEaseOut: Double = 0.5
+
     // MARK: Pins
 
     // PROVISIONAL: "How do sessions shape the terrain?"
