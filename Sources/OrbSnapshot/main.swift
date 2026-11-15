@@ -4,8 +4,8 @@
 //     swift run -c release OrbSnapshot docs/look/after-t0.png 0 720 [frames]
 //
 // Arguments: output path, time in seconds (default 0), side in pixels (default
-// 720). With a frame count, it also times that many frames on the GPU and
-// prints the average, to check a look change against the all-day budget.
+// 720). With a frame count, it also times that many frames and prints the
+// average, to check a look change against the all-day budget.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -72,13 +72,17 @@ if args.count > 4, let frames = Int(args[4]), frames > 0 {
     pass.depthAttachment.texture = depthTexture
     pass.depthAttachment.loadAction = .clear
     pass.depthAttachment.storeAction = .dontCare
-    var gpuSeconds = 0.0
+    // Submit every frame back to back and wait once, so the GPU stays busy
+    // (and clocked up) and the average is the real cost of a frame.
+    let start = Date()
+    var last: MTLCommandBuffer?
     for frame in 0..<frames {
         guard let commandBuffer = queue.makeCommandBuffer() else { exit(1) }
         renderer.encode(into: commandBuffer, pass: pass, time: time + Double(frame) / 30, aspect: 1)
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        gpuSeconds += commandBuffer.gpuEndTime - commandBuffer.gpuStartTime
+        last = commandBuffer
     }
-    print(String(format: "GPU: %.3f ms per frame over %d frames", gpuSeconds / Double(frames) * 1000, frames))
+    last?.waitUntilCompleted()
+    let seconds = Date().timeIntervalSince(start)
+    print(String(format: "%.3f ms per frame over %d frames, back to back", seconds / Double(frames) * 1000, frames))
 }

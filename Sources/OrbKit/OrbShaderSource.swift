@@ -16,7 +16,7 @@ struct Uniforms {
     float4 flankRing;     // x cos of spike reach, y ring amount, z ring wavenumber, w ring phase
     float4 warble;        // x amplitude, y speed, z scale, w time (seconds)
     float4 warbleDetail;  // x octaves, y lacunarity, z gain, w per-octave speed-up
-    float4 flow;          // x warble warp, y flank warp, z wave source count
+    float4 flow;          // x warble warp, y flank warp, z wave source count, w flank ring reach
     float4 wave;          // x amplitude, y wavenumber, z phase
     float4 material;      // x roughness, y specular strength, z ambient, w spike count
     float4 color;         // rgb
@@ -88,8 +88,8 @@ static float spikeField(float3 p, constant Uniforms &U, constant float4 *shape) 
         // Rings fade out towards the spike's foot, so they climb the spike
         // instead of terracing the core around it. 2.39996 rad (the golden
         // angle) staggers them from spike to spike.
-        float xr = a / U.spike.y;
-        float ring = 1.0 + U.flankRing.y * exp(-1.5 * xr * xr)
+        float xr = a / (U.spike.y * U.flow.w);
+        float ring = 1.0 + U.flankRing.y * exp(-xr * xr)
                          * sin(U.flankRing.z * a + U.flankRing.w + float(i) * 2.39996);
         float bodyWidth = U.spike.y * tip.w * ring;
         float xb = a / bodyWidth;

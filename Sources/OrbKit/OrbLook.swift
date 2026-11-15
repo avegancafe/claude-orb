@@ -96,6 +96,9 @@ public enum OrbLook {
     public static let flankWarp: Float = 0.025
     /// How much rings of bulge running up each spike change its width, as a fraction.
     public static let flankRingAmount: Float = 0.08
+    /// How far down a spike the flank rings reach, in body widths from its axis.
+    /// Larger lets them run down onto the core around the spike's foot.
+    public static let flankRingReach: Float = 0.82
     /// Distance between flank rings, in radians of angle from the spike's axis.
     public static let flankRingLength: Float = 0.17
     /// How fast flank rings climb towards the tip, in radians per second.
@@ -135,7 +138,7 @@ public enum OrbGeometry {
     /// How far out from the core the clickable disc reaches, as a fraction of
     /// the spike length. Spikes are thin, so their outer part passes clicks
     /// through.
-    public static let hitSpikeFraction: Float = 0.14
+    public static let hitSpikeFraction: Float = 0.08
 
     /// The farthest any surface point can get from the centre, in object units
     /// (the core sphere has radius 1). Noise can overshoot its nominal range a

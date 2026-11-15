@@ -47,7 +47,11 @@ struct OffscreenRenderTests {
         #expect((15...45).contains(h), "centre hue \(h)° should be orange")
     }
 
-    @Test(arguments: [0.0, 3.0, 7.3, 61.0, 3500.0])
+    /// Spread over the hour before the warble's clock wraps, so rare
+    /// alignments of swells, crests and blobs get a chance to show up.
+    static let sampleTimes: [Double] = [0, 3, 7.3] + (0..<29).map { Double($0) * 123.7 + 41.3 }
+
+    @Test(arguments: sampleTimes)
     func spikeTipsStayInsideTheView(time: Double) throws {
         // Everything outside the `viewFill` circle must stay transparent, or
         // `OrbGeometry.maxRadius` is too small and tips get clipped at the
@@ -65,14 +69,17 @@ struct OffscreenRenderTests {
         #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle at t=\(time)")
     }
 
-    @Test func orbFillsAboutTheExpectedDisc() throws {
+    @Test(arguments: sampleTimes)
+    func orbFillsAboutTheExpectedDisc(time: Double) throws {
         // A point just inside the clickable disc is always on the ball, so the
         // hit-test never lets a click through the solid core.
-        let (pixel, size) = try Self.render(size: 256, time: 0)
-        let r = Int(OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.9)
-        let c = size / 2
-        for (dx, dy) in [(r, 0), (-r, 0), (0, r), (0, -r)] {
-            #expect(pixel(c + dx, c + dy).a == 255, "(\(dx), \(dy)) from centre should be on the ball")
+        let (pixel, size) = try Self.render(size: 256, time: time)
+        let r = OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.9
+        let c = Double(size) / 2
+        for k in 0..<16 {
+            let angle = Double(k) * .pi / 8
+            let x = Int(c + Double(r) * cos(angle)), y = Int(c + Double(r) * sin(angle))
+            #expect(pixel(x, y).a == 255, "(\(x), \(y)) should be on the ball at t=\(time)")
         }
     }
 }
