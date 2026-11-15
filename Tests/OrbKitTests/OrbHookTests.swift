@@ -205,6 +205,26 @@ struct OrbHookTests {
         #expect(Set(stop.keys) == ["session_id", "hook_event_name"])
     }
 
+    @Test func subagentIdentitySurvives() throws {
+        let inside = try Self.eventObject(Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash",
+             "agent_id":"agent-7f3","agent_type":"Explore","tool_input":{"command":"ls"}}
+            """#))
+        #expect(inside["agent_id"] as? String == "agent-7f3")
+        #expect(inside["agent_type"] as? String == "Explore")
+        #expect(inside["tool_input"] == nil)
+
+        let stop = try Self.eventObject(Self.recorded(#"""
+            {"session_id":"s","hook_event_name":"SubagentStop","agent_id":"agent-7f3","agent_type":"Explore",
+             "agent_transcript_path":"/x.jsonl","last_assistant_message":"REPLY-SECRET"}
+            """#))
+        #expect(Set(stop.keys) == ["session_id", "hook_event_name", "agent_id", "agent_type"])
+
+        // Main-session events carry neither.
+        let main = try Self.eventObject(Self.recorded(#"{"session_id":"s","hook_event_name":"Stop"}"#))
+        #expect(main["agent_id"] == nil && main["agent_type"] == nil)
+    }
+
     @Test func unknownFutureFieldsStayOut() throws {
         let line = try Self.recorded(
             #"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Edit","brand_new_field":"FUTURE-SECRET"}"#)

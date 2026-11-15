@@ -47,7 +47,10 @@ my $DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 my $MAX_STRING = 4000;
 
 # Fields kept per event. Everything else is dropped.
-my @COMMON = qw(session_id hook_event_name cwd);
+# agent_id and agent_type are set on events fired inside a subagent (and on
+# SubagentStart/SubagentStop): opaque IDs that let the app keep subagent work
+# from changing the parent session's live state.
+my @COMMON = qw(session_id hook_event_name cwd agent_id agent_type);
 my %KEEP = (
     SessionStart       => [qw(source)],
     SessionEnd         => [qw(reason)],
