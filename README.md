@@ -2,7 +2,7 @@
 
 A borderless macOS app: a rotating, semi-matte orange spiky ball whose surface grows peaks and valleys as Claude Code sessions ask questions and do work.
 
-Early days. The orb runs: a spiky orange ball that rotates and warbles in a floating, transparent window, with a menu bar item. Claude Code sessions already reach the app through the `orb-hook` plugin, which logs their events, but they don't change the orb's surface yet. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
+Early days, but the first version works end to end. A ferrofluid-like orange ball rotates and warbles in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each session claims an anchor, raises a bouncing peak for every question, digs a valley as it works, and its marks erode over time. A waiting session gets a small red pin; click the pin to open its peek. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
 
 ## Build and run
 
