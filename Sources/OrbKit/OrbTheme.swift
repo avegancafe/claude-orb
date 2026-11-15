@@ -146,6 +146,12 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var currentSway: Float = 0
         /// The current's sways per second.
         public var currentRate: Float = 0
+        /// Raindrops: on average this many seconds apart.
+        public var raindropInterval: Double = OrbLook.raindropInterval
+        /// Raindrops: how hard each pushes the surface down (core radii per second).
+        public var raindropStrength: Float = OrbLook.raindropStrength
+        /// Clicks: how hard a full-strength click pushes (core radii per second).
+        public var clickStrength: Float = OrbLook.clickStrength
     }
 
     /// Stable name, kept in the settings.
@@ -193,7 +199,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         shading: .smooth(Smooth(
             roughness: OrbLook.navyRoughness, specularStrength: OrbLook.navySpecularStrength,
             rimColor: OrbLook.navyRimColor, rimStrength: OrbLook.navyRimStrength, rimPower: OrbLook.navyRimPower)),
-        motion: .standard, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+        motion: .navy, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
 
     /// The same orange fluid, cel-shaded and animated on twos.
     public static let cel = OrbTheme(
@@ -206,7 +212,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             outlineTone: OrbLook.outlineTone, interiorLineThreshold: OrbLook.interiorLineThreshold,
             interiorLineWidth: OrbLook.interiorLineWidth, interiorLineFade: OrbLook.interiorLineFade,
             edgeSoftness: OrbLook.celEdgeSoftness)),
-        motion: .standard, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
+        motion: .cel, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
     /// A sour green-apple gummy: posterized translucency, a sticker
     /// highlight and a breathing outline, over soft, jiggly physics.
@@ -266,12 +272,34 @@ extension OrbTheme.Motion {
         rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: 6, magnetDamping: 0.14,
         waveSpeed: 0.45, waveDamping: 0.9, waveStiffness: 2)
 
+    /// Cel: the standard fluid, with raindrops a little rarer and firmer and
+    /// clicks firmer, so each ripple crosses a band edge and reads on twos.
+    public static let cel: OrbTheme.Motion = {
+        var m = OrbTheme.Motion.standard
+        m.raindropInterval = 6.5
+        m.raindropStrength = OrbLook.raindropStrength * 1.3
+        m.clickStrength = OrbLook.clickStrength * 1.4
+        return m
+    }()
+
+    /// J2 Navy: the standard fluid; its glossier surface and rim light show
+    /// small ripples clearly, so drops and clicks push a little softer.
+    public static let navy: OrbTheme.Motion = {
+        var m = OrbTheme.Motion.standard
+        m.raindropStrength = OrbLook.raindropStrength * 0.8
+        m.clickStrength = OrbLook.clickStrength * 0.85
+        return m
+    }()
+
     /// Soft-body jiggle: towers wobble like gummy stalks, slow to settle, and
     /// the whole body sloshes after them.
     public static let jelly = OrbTheme.Motion(
         rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: OrbLook.jellyMagnetFrequency,
         magnetDamping: OrbLook.jellyMagnetDamping, waveSpeed: OrbLook.jellyWaveSpeed,
-        waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness)
+        waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness,
+        // Gummy and slow to settle: a light touch goes a long way.
+        raindropInterval: 5, raindropStrength: OrbLook.raindropStrength * 0.7,
+        clickStrength: OrbLook.clickStrength * 0.75)
 
     /// Underwater: heavy fluid drag, so towers (spines) move slowly and barely
     /// overshoot, sway in a slow current out of step, and ripples are slow
@@ -280,7 +308,11 @@ extension OrbTheme.Motion {
         rotationSpeed: OrbLook.urchinRotationSpeed, magnetFrequency: OrbLook.urchinMagnetFrequency,
         magnetDamping: OrbLook.urchinMagnetDamping, waveSpeed: OrbLook.urchinWaveSpeed,
         waveDamping: OrbLook.urchinWaveDamping, waveStiffness: OrbLook.urchinWaveStiffness,
-        currentSway: OrbLook.urchinCurrentSway, currentRate: OrbLook.urchinCurrentRate)
+        currentSway: OrbLook.urchinCurrentSway, currentRate: OrbLook.urchinCurrentRate,
+        // Underwater, the "rain" is the odd drifting bump: rarer, and muffled
+        // by the heavy fluid, so it pushes harder to show at all.
+        raindropInterval: 7, raindropStrength: OrbLook.raindropStrength * 1.4,
+        clickStrength: OrbLook.clickStrength * 1.3)
 }
 
 extension OrbTheme: CustomStringConvertible {

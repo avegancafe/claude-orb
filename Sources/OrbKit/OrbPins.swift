@@ -91,32 +91,3 @@ public enum OrbPins {
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 }
-
-/// A ring spreading over the bare surface from under the pointer.
-public struct HoverRing: Equatable, Sendable {
-    /// Where it started, in the orb's own (object) space.
-    public var origin: SIMD3<Float>
-    /// When it started, on the renderer's animation clock.
-    public var startTime: Double
-
-    public init(origin: SIMD3<Float>, startTime: Double) {
-        self.origin = origin
-        self.startTime = startTime
-    }
-
-    /// Whether it has finished spreading by `time`.
-    public func isOver(at time: Double) -> Bool { time - startTime >= OrbLook.hoverRingLifetime }
-
-    /// The two entries the vertex shader reads at `time`: origin (xyz) and ring
-    /// radius (w); ring height (x).
-    func shaderData(at time: Double) -> [SIMD4<Float>] {
-        let age = max(time - startTime, 0)
-        let life = min(age / OrbLook.hoverRingLifetime, 1)
-        // Rises in quickly, then fades as it spreads.
-        let height = Double(OrbLook.hoverRingAmplitude) * min(age / 0.12, 1) * (1 - life) * (1 - life)
-        return [
-            SIMD4<Float>(simd_normalize(origin), OrbLook.hoverRingSpeed * Float(age)),
-            SIMD4<Float>(Float(height), 0, 0, 0),
-        ]
-    }
-}

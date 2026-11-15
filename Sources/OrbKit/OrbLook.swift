@@ -367,7 +367,44 @@ public enum OrbLook {
     /// fluid starts again at rest instead of catching up.
     public static let waveMaxCatchUp: Double = 2
 
-    // MARK: Pins and the hover ripple
+    // MARK: Raindrops and the click ripple
+
+    // Both are impulses into the wave simulation: a quick downward push
+    // round a point that dents the surface and sends rings out. They move
+    // only the bare surface: round a mark (out to `markClearance`) they
+    // don't push at all. The theme sets how often and how hard
+    // (`OrbTheme.Motion`).
+    // PROVISIONAL: "How does the orb look and move?"
+
+    /// Raindrops: on average this many seconds apart (each theme can change it).
+    public static let raindropInterval: Double = 5.5
+    /// Raindrops: how far each can land from the even beat, in seconds. With
+    /// the default interval, drops come 3 to 8 seconds apart.
+    public static let raindropJitter: Double = 2.5
+    /// Raindrops: how hard each pushes the surface down, in core radii per
+    /// second at its centre. Small: a ping, not a splash.
+    public static let raindropStrength: Float = 0.9
+    /// Raindrops: the push's angular radius, in radians.
+    public static let raindropRadius: Float = 0.05
+    /// Clicks: how hard a full-strength click pushes, in core radii per second.
+    public static let clickStrength: Float = 1.6
+    /// Clicks: the push's angular radius, in radians: a fingertip, wider than a drop.
+    public static let clickRadius: Float = 0.08
+    /// Clicks: a click fires this long after the button goes down (or on
+    /// release, if sooner), so a press that turns into a drag can call it off.
+    public static let clickCommitDelay: Double = 0.06
+    /// Clicks: a mouse (which reports no pressure) clicks at this share of full strength.
+    public static let clickMouseShare: Float = 0.6
+    /// Clicks: the lightest Force Touch press, as a share of full strength;
+    /// the firmest is 1.
+    public static let clickLightShare: Float = 0.3
+    /// Clicks: a force click (the second, deeper stage) multiplies the strength by this.
+    public static let forceClickBoost: Float = 2
+    /// How far round a mark's anchor raindrops and clicks don't push, in
+    /// radians: they move only the bare surface, never a tower or valley.
+    public static let markClearance: Float = 0.36
+
+    // MARK: Pins
 
     // PROVISIONAL: "How do sessions shape the terrain?"
 
@@ -384,33 +421,18 @@ public enum OrbLook {
     /// pins stay easy to hit.
     public static let pinHitRadius: Double = 9
 
-    /// Hover ripple: height of the ring spreading from under the pointer, as a
-    /// fraction of the core radius. One crisp crest.
-    public static let hoverRingAmplitude: Float = 0.05
-    /// Hover ripple: half-width of the ring's crest, in radians.
-    public static let hoverRingWidth: Float = 0.09
-    /// Hover ripple: how fast a ring spreads, in radians per second. Much
-    /// faster than any other ripple on the orb.
-    public static let hoverRingSpeed: Float = 1.1
-    /// Hover ripple: how long one ring lasts, in seconds.
-    public static let hoverRingLifetime: Double = 1.5
-    /// Hover ripple: seconds between rings while the pointer rests on the ball.
-    public static let hoverRingInterval: Double = 0.8
-    /// Most hover rings alive at once.
-    public static let maxHoverRings = 3
-
     // MARK: Rendering budget
 
     /// Icosphere subdivision level. 6 gives about 41k vertices, enough for
     /// tower tips to read as points.
     public static let meshSubdivisions = 6
     /// Cel: poses per second. Every animated value (spin, waves, towers,
-    /// pins, the hover ripple) holds each pose for 1/12 s:
+    /// pins, raindrops, click ripples) holds each pose for 1/12 s:
     /// "on twos" at 24 fps, for a crisp, hand-animated snap.
     public static let animationStepRate: Double = 12
     /// Cel: frame rate the view ticks at, two frames per pose. Frames that
     /// would repeat a pose skip the GPU, so it costs 12 renders a second. The
-    /// tick also drives click-through and hover, so it stays above the pose rate.
+    /// tick also drives click-through, so it stays above the pose rate.
     public static let celFramesPerSecond = 24
     /// Frame rate of the always-on, continuous animation (Ferrofluid). Low on
     /// purpose: the orb runs all day on laptops.
@@ -428,12 +450,11 @@ public enum OrbGeometry {
 
     /// The farthest anything drawn can get from the centre, in object units
     /// (the core sphere has radius 1): the tallest tower at its softly
-    /// limited overshoot on a valley's mound, topped by a wave and the hover
-    /// ripple, or by a pin; plus the widest ink outline of any theme, so the
+    /// limited overshoot on a valley's mound, topped by a wave or by a pin; plus the widest ink outline of any theme, so the
     /// orb keeps its size (and the hit-test its disc) when the theme changes.
     public static var maxRadius: Float {
         let tower = OrbLook.towerMaxHeight * (1 + OrbLook.towerOvershootLimit) + OrbLook.valleyMaxHeight
-        let surface = OrbLook.waveMaxHeight + OrbLook.hoverRingAmplitude
+        let surface = OrbLook.waveMaxHeight
         let pin = OrbLook.pinStemLength + OrbLook.pinHeadRadius
         let outline = OrbTheme.all.map(\.outlineWidth).max() ?? 0
         return 1 + tower + max(surface, pin) + outline

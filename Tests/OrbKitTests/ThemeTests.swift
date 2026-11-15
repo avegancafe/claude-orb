@@ -58,7 +58,13 @@ struct ThemeTests {
     @Test func navyIsJ2BrandNavy() {
         let c = OrbTheme.navy.color * Float(255)
         #expect(c.x.rounded() == 0x29 && c.y.rounded() == 0x2D && c.z.rounded() == 0x4E)
-        #expect(OrbTheme.navy.motion == OrbTheme.ferrofluid.motion, "Navy moves like Ferrofluid")
+        // Its fluid moves like Ferrofluid's; only its raindrops and clicks are tuned.
+        var navy = OrbTheme.navy.motion
+        let ferrofluid = OrbTheme.ferrofluid.motion
+        navy.raindropInterval = ferrofluid.raindropInterval
+        navy.raindropStrength = ferrofluid.raindropStrength
+        navy.clickStrength = ferrofluid.clickStrength
+        #expect(navy == ferrofluid, "Navy moves like Ferrofluid")
     }
 
     @Test(arguments: [0.0, 7.3])
