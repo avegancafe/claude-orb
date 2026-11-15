@@ -158,4 +158,23 @@ struct ThemeTests {
         }
         #expect(Double(inked) / Double(edges) > 0.8, "\(inked) of \(edges) silhouette pixels inked")
     }
+
+    @Test(arguments: [OrbTheme.jelly, .urchin])
+    func switchingThemesSwapsThePhysicsToo(theme: OrbTheme) throws {
+        // A renderer switched to the theme mid-run steps its fluid with the
+        // theme's physics from then on, as a fresh one does.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let anchor = OrbRenderer.objectDirection(
+            forView: [0.3, 0.2, 0.93], time: 3, rotationSpeed: theme.motion.rotationSpeed)
+        let working = [Mark(anchor: anchor, pull: 0.4, valley: 0.05, liveState: .working, phase: 1, sessionID: "w")]
+        func run(_ renderer: OrbRenderer, switchTo: OrbTheme?) throws -> [UInt8] {
+            renderer.marks = working
+            _ = try OffscreenRenderTests.pixels(renderer: renderer, size: 64, time: 0)
+            if let switchTo { renderer.theme = switchTo }
+            return OffscreenRenderTests.flatten(try OffscreenRenderTests.pixels(renderer: renderer, size: 128, time: 3))
+        }
+        let switched = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm), switchTo: theme)
+        let fresh = try run(OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme), switchTo: nil)
+        #expect(switched == fresh)
+    }
 }
