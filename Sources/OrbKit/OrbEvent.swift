@@ -23,10 +23,14 @@ public struct OrbEvent: Equatable, Sendable {
     public var durationMS: Int?
     /// The question text of an AskUserQuestion call, for the peek.
     public var questions: [String]
+    /// Set when the event fired inside a subagent (and on SubagentStart and
+    /// SubagentStop). Subagent work never changes the parent's live state.
+    public var agentID: String?
 
     public init(
         time: UInt64, parentPID: Int32, sessionID: String, name: String,
-        detail: String? = nil, cwd: String? = nil, durationMS: Int? = nil, questions: [String] = []
+        detail: String? = nil, cwd: String? = nil, durationMS: Int? = nil, questions: [String] = [],
+        agentID: String? = nil
     ) {
         self.time = time
         self.parentPID = parentPID
@@ -36,6 +40,7 @@ public struct OrbEvent: Equatable, Sendable {
         self.cwd = cwd
         self.durationMS = durationMS
         self.questions = questions
+        self.agentID = agentID
     }
 
     /// Parses one line of the event file. Returns nil for anything malformed,
@@ -55,7 +60,8 @@ public struct OrbEvent: Equatable, Sendable {
             detail: detailKeys(for: name).lazy.compactMap { event[$0] as? String }.first,
             cwd: event["cwd"] as? String,
             durationMS: (event["duration_ms"] as? NSNumber)?.intValue,
-            questions: (event["questions"] as? [Any])?.compactMap { $0 as? String } ?? [])
+            questions: (event["questions"] as? [Any])?.compactMap { $0 as? String } ?? [],
+            agentID: event["agent_id"] as? String)
     }
 
     private static func detailKeys(for name: String) -> [String] {

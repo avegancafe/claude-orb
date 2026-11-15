@@ -1,0 +1,72 @@
+import Foundation
+
+/// What a session is doing right now. The orb shows it by motion, never color.
+public enum LiveState: String, Equatable, Sendable {
+    /// The session needs the user: its peak twitches and a pin stands at the anchor.
+    case waiting
+    /// The session is working: its valley ripples.
+    case working
+    /// The session has stopped: its marks go still.
+    case done
+}
+
+/// One Claude Code session as the orb knows it, built up from its events.
+public struct OrbSession: Equatable, Sendable {
+    public let id: String
+    /// The project folder, from the latest event that carried one.
+    public var cwd: String?
+    /// When the first event for this session was seen.
+    public var startedAt: Date
+    /// When the latest event for this session (or one of its subagents) was seen.
+    public var lastEventAt: Date
+    /// Set by SessionEnd; cleared if the session is resumed.
+    public var endedAt: Date?
+    public var liveState: LiveState
+    /// The point on the orb's surface (a unit vector) where this session's
+    /// marks are made. Fixed once assigned.
+    public let anchor: SIMD3<Double>
+    /// How many questions the session has asked: one peak each.
+    public var questionCount: Int
+    /// When each question was asked.
+    public var questionTimes: [Date]
+    /// How much work the session has done, in seconds: drives the valley.
+    public var workSeconds: Double
+    /// The text of the latest AskUserQuestion, for the peek. Nil for permission
+    /// prompts, which carry no question text.
+    public var lastQuestion: String?
+    /// When the current wait started; nil unless waiting.
+    public var waitingSince: Date?
+    /// The `claude` process that sent the latest event.
+    public var parentPID: Int32
+
+    public init(id: String, anchor: SIMD3<Double>, at time: Date, parentPID: Int32, cwd: String?) {
+        self.id = id
+        self.cwd = cwd
+        self.startedAt = time
+        self.lastEventAt = time
+        self.endedAt = nil
+        // PROVISIONAL: "How do sessions shape the terrain?"
+        // A session that has started but not yet worked is still, like done.
+        self.liveState = .done
+        self.anchor = anchor
+        self.questionCount = 0
+        self.questionTimes = []
+        self.workSeconds = 0
+        self.lastQuestion = nil
+        self.waitingSince = nil
+        self.parentPID = parentPID
+    }
+}
+
+/// A session's live state changed.
+public struct LiveStateChange: Equatable, Sendable {
+    public var sessionID: String
+    public var from: LiveState?
+    public var to: LiveState
+    public var at: Date
+
+    /// One log line: `[1a2b3c4d] working → waiting`.
+    public var logDescription: String {
+        "[\(sessionID.prefix(8))] \(from.map(\.rawValue) ?? "new") → \(to.rawValue)"
+    }
+}

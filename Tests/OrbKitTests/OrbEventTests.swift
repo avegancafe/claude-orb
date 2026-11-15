@@ -43,6 +43,15 @@ struct OrbEventTests {
         #expect(ask.logDescription == #"[s] PreToolUse AskUserQuestion "Ship it?""#)
     }
 
+    @Test func readsTheSubagent() throws {
+        let inside = try #require(OrbEvent.parse(line: Self.line(
+            #"{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1","agent_type":"Explore"}"#)))
+        #expect(inside.agentID == "a1")
+        let main = try #require(OrbEvent.parse(line: Self.line(
+            #"{"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash"}"#)))
+        #expect(main.agentID == nil)
+    }
+
     @Test func rotatedFileName() {
         #expect(EventFile.rotatedURL(for: URL(fileURLWithPath: "/a/events.jsonl")).path == "/a/events.1.jsonl")
         #expect(EventFile.rotatedURL(for: URL(fileURLWithPath: "/a/log")).path == "/a/log.1.jsonl")
