@@ -4,28 +4,28 @@ import simd
 import Testing
 @testable import OrbKit
 
-/// Peaks, valleys and erosion: the curves, which sessions get drawn, how live
-/// state moves them, and that a mark really changes the render at its anchor.
+/// Magnets, valleys and erosion: the curves, which sessions get drawn, how
+/// magnets pull, and that a mark really changes the render at its anchor.
 struct OrbMarksTests {
     // MARK: Curves
 
-    @Test func peaksGrowWithEachQuestionButLessEachTime() {
-        #expect(OrbMarks.peakHeight(questionCount: 0) == 0)
-        let heights = (0...20).map { OrbMarks.peakHeight(questionCount: $0) }
-        let steps = zip(heights.dropFirst(), heights).map { $0 - $1 }
+    @Test func pullGrowsWithWorkButLessEachMinute() {
+        #expect(OrbMarks.pull(workSeconds: 0) == OrbLook.towerMinHeight)
+        let pulls = (0...40).map { OrbMarks.pull(workSeconds: Double($0) * 300) }
+        let steps = zip(pulls.dropFirst(), pulls).map { $0 - $1 }
         for step in steps { #expect(step > 0) }
         for (later, earlier) in zip(steps.dropFirst(), steps) { #expect(later < earlier) }
-        for h in heights { #expect(h <= OrbLook.peakMaxHeight) }
-        let atGrowth = OrbMarks.peakHeight(questionCount: Int(OrbLook.peakGrowthQuestions))
-        #expect(abs(atGrowth - OrbLook.peakMaxHeight * (1 - exp(-1))) < 1e-5)
+        for pull in pulls { #expect(pull <= OrbLook.towerMaxHeight) }
+        #expect(OrbMarks.pull(workSeconds: 1e9) > OrbLook.towerMaxHeight * 0.999)
     }
 
-    @Test func valleysDeepenLogarithmicallyAndCap() {
-        #expect(OrbMarks.valleyDepth(workSeconds: 0) == 0)
-        let oneMinute = OrbMarks.valleyDepth(workSeconds: 60)
-        #expect(abs(oneMinute - OrbLook.valleyDepthPerLogMinute * log(2)) < 1e-6)
-        #expect(OrbMarks.valleyDepth(workSeconds: 600) > oneMinute)
-        #expect(OrbMarks.valleyDepth(workSeconds: 1e9) == OrbLook.valleyMaxDepth)
+    @Test func valleysGrowWithPullAndTimeThenSaturate() {
+        #expect(OrbMarks.valley(workSeconds: 0) == 0)
+        let valleys = [60.0, 600, 3600, 36_000].map { OrbMarks.valley(workSeconds: $0) }
+        for (later, earlier) in zip(valleys.dropFirst(), valleys) { #expect(later > earlier) }
+        for v in valleys { #expect(v <= OrbLook.valleyMaxHeight) }
+        // Always well short of the tower that made it.
+        #expect(OrbLook.valleyMaxHeight < OrbLook.towerMinHeight / 2)
     }
 
     @Test func erosionHalvesEveryHalfLife() {
@@ -62,11 +62,11 @@ struct OrbMarksTests {
         return s
     }
 
-    @Test func marksAreErodedFromTheLastEvent() throws {
+    @Test func valleysAreErodedFromTheLastEventButPullsAreNot() throws {
         let h = OrbLook.erosionHalfLife
         let mark = try #require(OrbMarks.marks(from: [Self.session("a", idle: h)], now: Self.now).first)
-        #expect(abs(mark.peakHeight - OrbMarks.peakHeight(questionCount: 2) / 2) < 1e-6)
-        #expect(abs(mark.valleyDepth - OrbMarks.valleyDepth(workSeconds: 600) / 2) < 1e-6)
+        #expect(abs(mark.valley - OrbMarks.valley(workSeconds: 600) / 2) < 1e-6)
+        #expect(mark.pull == OrbMarks.pull(workSeconds: 600))
     }
 
     @Test func onlyTheMostRecentSessionsAreDrawn() {
@@ -74,7 +74,7 @@ struct OrbMarksTests {
         let marks = OrbMarks.marks(from: sessions, now: Self.now, limit: 10)
         #expect(marks.count == 10)
         // Most recent first: the least eroded.
-        for (a, b) in zip(marks, marks.dropFirst()) { #expect(a.peakHeight >= b.peakHeight) }
+        for (a, b) in zip(marks, marks.dropFirst()) { #expect(a.valley >= b.valley) }
     }
 
     @Test func fadedMarksDropOutButLiveOnesStay() {
@@ -94,76 +94,86 @@ struct OrbMarksTests {
         #expect((0..<(2 * .pi)).contains(a.phase))
     }
 
-    // MARK: Motion
+    // MARK: Magnets
 
-    static func mark(_ state: LiveState, questions: [Double] = [], waitingSince: Double? = nil) -> Mark {
-        Mark(
-            anchor: [0, 0, 1], peakHeight: 0.3, valleyDepth: 0.1, liveState: state, phase: 1.2,
-            questionTimes: questions, waitingSince: waitingSince)
+    static func mark(_ state: LiveState, work: [Double] = [], phase: Float = 1.2) -> Mark {
+        Mark(anchor: [0, 0, 1], pull: 0.4, valley: 0.05, liveState: state, phase: phase, workTimes: work)
     }
 
-    @Test func aNewQuestionKicksThePeakAndItRingsDown() {
-        let mark = Self.mark(.done, questions: [100])
-        #expect(mark.shaderData(at: 99)[0].w == 0.3)
-        let after = stride(from: 100.0, to: 102, by: 1.0 / 30).map { mark.shaderData(at: $0)[0].w }
-        // It springs up past its height, then back below it...
-        #expect(after.max()! > 0.3 * 1.15)
-        #expect(after.min()! < 0.3)
-        // ...within its limit, and settles still once it has rung down.
-        for h in after { #expect(abs(h - 0.3) <= 0.3 * OrbLook.peakBounceLimit + 1e-5) }
-        let settled = 100 + mark.spring.ringDownTime + 0.1
-        #expect(mark.shaderData(at: settled) == mark.shaderData(at: settled + 5))
+    @Test func onlyOngoingSessionsHaveAMagnet() {
+        #expect(Self.mark(.working).hasMagnet)
+        #expect(Self.mark(.waiting).hasMagnet)
+        #expect(!Self.mark(.done).hasMagnet)
+        #expect(Self.mark(.done).target(at: 10) == 0)
     }
 
-    @Test func aWaitingPeakKeepsTwitching() {
-        let mark = Self.mark(.waiting, questions: [0], waitingSince: 0)
-        // Long after the question has rung down, it's still moving.
-        let late = stride(from: 60.0, to: 63, by: 1.0 / 30).map { mark.shaderData(at: $0) }
-        let heights = late.map { $0[0].w }
-        let tips = late.map { SIMD3<Float>($0[1].x, $0[1].y, $0[1].z) }
-        #expect(heights.max()! - heights.min()! > 0.3 * 0.05)
-        #expect(tips.contains { simd_dot($0, [0, 0, 1]) < cos(OrbLook.peakTwitchLean * 0.05) })
-        for h in heights { #expect(abs(h - 0.3) <= 0.3 * OrbLook.peakBounceLimit + 1e-5) }
-        // No ripple: that's for working.
-        #expect(late.allSatisfy { $0[2].x == 0 })
+    @Test func aMagnetPullsRoundItsBaseFlutteringWithinBounds() {
+        let mark = Self.mark(.working)
+        let targets = stride(from: 0.0, to: 120, by: 0.05).map { mark.target(at: $0) }
+        for t in targets { #expect(abs(t - 0.4) <= 0.4 * OrbLook.flutterAmount + 1e-6) }
+        // It does flutter, in held steps rather than smoothly.
+        #expect(Set(targets).count > 10)
+        #expect(Set(targets).count < targets.count / 10)
     }
 
-    @Test func peaksBounceOutOfStep() {
-        let a = Self.mark(.done, questions: [10]), b = Mark(
-            anchor: [0, 0, 1], peakHeight: 0.3, valleyDepth: 0.1, liveState: .done, phase: 2.9, questionTimes: [10])
-        #expect(a.spring != b.spring)
+    @Test func flutterIsBoundedAndAveragesOutToTheBasePull() {
+        let flutter = Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.flutterAmount, seed: 7)
+        let samples = stride(from: 0.0, to: 20_000, by: 0.5).map { flutter.value(at: $0) }
+        for v in samples { #expect(abs(v) <= OrbLook.flutterAmount) }
+        let mean = samples.reduce(0, +) / Float(samples.count)
+        #expect(abs(mean) < OrbLook.flutterAmount * 0.05, "flutter averages \(mean), not 0")
+        // Changes come at irregular moments, about one per interval.
+        var changes: [Double] = []
+        var last = flutter.value(at: 0)
+        for t in stride(from: 0.0, to: 1000, by: 0.01) {
+            let v = flutter.value(at: t)
+            if v != last { changes.append(t); last = v }
+        }
+        #expect(abs(Double(changes.count) - 1000 / OrbLook.flutterInterval) < 1000 / OrbLook.flutterInterval * 0.1)
+        let gaps = zip(changes.dropFirst(), changes).map { $0 - $1 }
+        #expect(gaps.min()! < 1 && gaps.max()! > 3)
     }
 
-    @Test func aWorkingValleyRipples() {
-        let a = Self.mark(.working).shaderData(at: 0), b = Self.mark(.working).shaderData(at: 0.5)
-        #expect(a[2].x == OrbLook.valleyRippleAmplitude)
-        #expect(a[2].y != b[2].y)
-        // The peak holds still.
-        #expect(a[0] == b[0] && a[1] == b[1])
+    @Test func aWaitingMagnetFluttersFaster() {
+        func changes(_ mark: Mark) -> Int {
+            var count = 0, last = mark.target(at: 0)
+            for t in stride(from: 0.0, to: 60, by: 0.02) {
+                let v = mark.target(at: t)
+                if v != last { count += 1; last = v }
+            }
+            return count
+        }
+        #expect(changes(Self.mark(.waiting)) > 2 * changes(Self.mark(.working)))
     }
 
-    @Test func aDoneMarkIsStill() {
-        let a = Self.mark(.done).shaderData(at: 0), b = Self.mark(.done).shaderData(at: 4.2)
-        #expect(a == b)
-        #expect(a[2].x == 0)
+    @Test func workPullsHarderForAMomentThenEases() {
+        let mark = Self.mark(.working, work: [10])
+        let plain = Self.mark(.working)
+        #expect(mark.target(at: 9.99) == plain.target(at: 9.99))
+        #expect(abs(mark.target(at: 10) - plain.target(at: 10) - OrbLook.workPullBump) < 1e-6)
+        let later = mark.target(at: 10 + 3 * OrbLook.workPullEase) - plain.target(at: 10 + 3 * OrbLook.workPullEase)
+        #expect(later > 0 && later < OrbLook.workPullBump * 0.06)
     }
 
     @Test func sessionsHandTheirQuestionsAndWaitToTheirMark() throws {
         var s = Self.session("w", state: .waiting)
         s.questionTimes = (0..<10).reversed().map { Self.now.addingTimeInterval(Double(-$0) * 30) }  // oldest first, as asked
         s.waitingSince = Self.now.addingTimeInterval(-5)
+        s.workTimes = [Self.now.addingTimeInterval(-2)]
         let mark = try #require(OrbMarks.marks(from: [s], now: Self.now).first)
         #expect(mark.questionTimes.count == 4)
+        #expect(mark.workTimes == [Self.now.addingTimeInterval(-2).timeIntervalSinceReferenceDate])
         #expect(mark.questionTimes.max() == Self.now.timeIntervalSinceReferenceDate)
         #expect(mark.waitingSince == Self.now.addingTimeInterval(-5).timeIntervalSinceReferenceDate)
-        // Done sessions don't twitch, even with a stale waitingSince.
+        // Done sessions aren't waiting, even with a stale waitingSince.
         s.liveState = .done
         let done = try #require(OrbMarks.marks(from: [s], now: Self.now).first)
         #expect(done.waitingSince == nil)
     }
 
     @Test func markDataFitsInSetVertexBytes() {
-        let data = Array(repeating: Self.mark(.working), count: OrbLook.maxMarks).flatMap { $0.shaderData(at: 0) }
+        let data = Array(repeating: Self.mark(.working), count: OrbLook.maxMarks)
+            .flatMap { $0.shaderData(height: 0.4, speed: 1) }
         #expect(data.count * MemoryLayout<SIMD4<Float>>.stride <= 4096)
     }
 }
@@ -193,7 +203,7 @@ struct MarkRenderTests {
     func aMarkChangesTheRenderAtItsAnchorOnly(state: LiveState) throws {
         let time = 2.0
         let anchor = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
-        let mark = Mark(anchor: anchor, peakHeight: 0.4, valleyDepth: 0.15, liveState: state, phase: 0.7)
+        let mark = Mark(anchor: anchor, pull: 0.4, valley: OrbLook.valleyMaxHeight, liveState: state, phase: 0.7)
         let (plain, size) = try OffscreenRenderTests.render(size: 256, time: time)
         let (marked, _) = try OffscreenRenderTests.render(size: 256, time: time, marks: [mark])
 
@@ -201,35 +211,45 @@ struct MarkRenderTests {
         let c = size / 2
         let atAnchor = Self.patchDifference(plain, marked, centre: (c, c), radius: 12)
         #expect(atAnchor > 4, "the mark barely changed its anchor: \(atAnchor)")
-        // The far edge of the ball is well outside the valley: all but
-        // untouched (a spike the valley cleared can have overhung it).
+        // The far edge of the ball is well outside the tower and valley:
+        // untouched (the fluid starts at rest, so there are no waves yet).
         let r = Int(OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.8)
         let away = Self.patchDifference(plain, marked, centre: (c - r, c), radius: 4)
         #expect(away < 1, "the mark changed pixels far from its anchor: \(away)")
         #expect(atAnchor > 10 * away)
     }
 
-    @Test(arguments: OrbTheme.all, [0.0, 1.3, 2.0, 5.5, 9.1])
-    func marksStayInsideTheView(theme: OrbTheme, time: Double) throws {
-        // Full-size marks of every kind spread round the orb, including the limb.
+    @Test(arguments: OrbTheme.all)
+    func marksStayInsideTheView(theme: OrbTheme) throws {
+        // The worst cases, driven through the fluid: towers at the strongest
+        // pull rising from flat (overshooting), then yanked by a question at
+        // the top of the bounce, round the limb and facing the viewer.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
+        let start = 1000.0
         let views: [SIMD3<Float>] = [[1, 0, 0.05], [-1, 0.1, 0.05], [0, 1, 0.05], [0.2, -1, 0.05], [0, 0, 1], [0.6, 0.6, 0.5]]
-        let states: [LiveState] = [.waiting, .working, .done]
         let marks = views.enumerated().map { i, view in
             Mark(
-                anchor: OrbRenderer.objectDirection(forView: view, time: time),
-                peakHeight: OrbLook.peakMaxHeight, valleyDepth: OrbLook.valleyMaxDepth,
-                liveState: states[i % 3], phase: Float(i))
+                anchor: OrbRenderer.objectDirection(forView: view, time: start), pull: OrbLook.towerMaxHeight,
+                valley: OrbLook.valleyMaxHeight, liveState: i % 2 == 0 ? .waiting : .working, phase: Float(i),
+                questionTimes: [start + 0.25], workTimes: [start + 0.2, start + 0.22, start + 0.24],
+                sessionID: "s\(i)")
         }
-        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: marks, theme: theme)
-        let c = Double(size) / 2
-        let limit = c * Double(OrbGeometry.viewFill) + 1.5
-        var outside = 0
-        for y in 0..<size {
-            for x in 0..<size {
-                let dx = Double(x) + 0.5 - c, dy = Double(y) + 0.5 - c
-                if (dx * dx + dy * dy).squareRoot() > limit && pixel(x, y).a != 0 { outside += 1 }
+        _ = try renderer.renderOffscreen(width: 64, height: 64, time: start)
+        renderer.marks = marks
+        let size = 256
+        for t in stride(from: start + 0.05, through: start + 1.5, by: 0.05) {
+            let (pixel, _) = try OffscreenRenderTests.pixels(renderer: renderer, size: size, time: t)
+            let c = Double(size) / 2
+            let limit = c * Double(OrbGeometry.viewFill) + 1.5
+            var outside = 0
+            for y in 0..<size {
+                for x in 0..<size {
+                    let dx = Double(x) + 0.5 - c, dy = Double(y) + 0.5 - c
+                    if (dx * dx + dy * dy).squareRoot() > limit && pixel(x, y).a != 0 { outside += 1 }
+                }
             }
+            #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle \(t - start) s in")
         }
-        #expect(outside == 0, "\(outside) pixels drawn outside the view-fill circle at t=\(time)")
     }
 }

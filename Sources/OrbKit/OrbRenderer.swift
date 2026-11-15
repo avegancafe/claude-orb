@@ -6,12 +6,7 @@ import simd
 struct OrbUniforms {
     var model: simd_float4x4
     var projection: simd_float4x4
-    var spike: SIMD4<Float>
-    var flankRing: SIMD4<Float>
-    var warble: SIMD4<Float>
-    var warbleDetail: SIMD4<Float>
-    var flow: SIMD4<Float>
-    var drop: SIMD4<Float>
+    var tower: SIMD4<Float>
     var marks: SIMD4<Float>
     var pin: SIMD4<Float>
     var hover: SIMD4<Float>
@@ -45,7 +40,8 @@ public final class OrbRenderer {
     /// GPUs). Without it, Cel's outline also inks shallow folds and there are
     /// no separately controlled interior lines.
     public let readsFramebuffer: Bool
-    private let surfacePipeline: MTLComputePipelineState
+    private let radiusPipeline: MTLComputePipelineState
+    private let normalPipeline: MTLComputePipelineState
     private let pipeline: MTLRenderPipelineState
     private let pinPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
@@ -59,21 +55,29 @@ public final class OrbRenderer {
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
     private let vertexCount: Int
-    /// The displaced surface, filled once a frame by the `orb_surface` kernel
-    /// and read by the orb and its ink passes.
+    /// The displaced surface, filled once a frame by the `orb_radius` and
+    /// `orb_normals` kernels and read by the orb and its ink passes.
     private let surfaceBuffer: MTLBuffer
+    /// For each render-mesh point, the triangles round it (offsets into
+    /// `faceList`), for its normal.
+    private let faceStartBuffer: MTLBuffer
+    private let faceListBuffer: MTLBuffer
+    /// +1 if the mesh's triangles wind outwards, -1 if inwards.
+    private let winding: Float
+    /// The fluid: waves and the towers magnets pull up.
+    public let fluid: OrbFluid
+    /// Each tower's height as last drawn, by session, so pins are hit-tested
+    /// where they were drawn.
+    public private(set) var towerHeights: [String: Float] = [:]
     /// Colour attachment 1: the solids' depth, for the ink passes to read.
     /// Tile memory only, never stored.
     private var solidDepth: MTLTexture?
     static let solidDepthFormat: MTLPixelFormat = .r32Float
-    private var spikeBases: [SpikeBase]
     /// The look and motion to draw. Can change between frames.
     public var theme: OrbTheme {
-        didSet {
-            if theme.motion != oldValue.motion { spikeBases = SpikeBase.make(count: OrbLook.spikeCount, motion: theme.motion) }
-        }
+        didSet { fluid.motion = theme.motion }
     }
-    /// Peaks and valleys to draw, most recently active first. At most
+    /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
     /// Rings spreading from under the pointer. Finished ones are skipped.
@@ -104,10 +108,12 @@ public final class OrbRenderer {
         let options = MTLCompileOptions()
         options.preprocessorMacros = ["ORB_FETCH": NSNumber(value: fetch ? 1 : 0)]
         let library = try device.makeLibrary(source: orbShaderSource, options: options)
-        guard let surfaceFunction = library.makeFunction(name: "orb_surface") else {
-            throw OrbRendererError.resourceCreationFailed("surface kernel")
-        }
-        surfacePipeline = try device.makeComputePipelineState(function: surfaceFunction)
+        guard
+            let radiusFunction = library.makeFunction(name: "orb_radius"),
+            let normalFunction = library.makeFunction(name: "orb_normals")
+        else { throw OrbRendererError.resourceCreationFailed("surface kernels") }
+        radiusPipeline = try device.makeComputePipelineState(function: radiusFunction)
+        normalPipeline = try device.makeComputePipelineState(function: normalFunction)
 
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.colorAttachments[0].pixelFormat = colorPixelFormat
@@ -139,23 +145,44 @@ public final class OrbRenderer {
         }
         self.depthState = depthState
 
-        let mesh = OrbMesh.icosphere(subdivisions: OrbLook.meshSubdivisions)
+        let levels = OrbMesh.icosphereLevels(subdivisions: OrbLook.meshSubdivisions)
+        let positions = levels.positions
+        let indices = levels.indices[OrbLook.meshSubdivisions]
         // packed_float3 on the GPU side: three tightly packed floats per vertex.
-        let packed = mesh.positions.flatMap { [$0.x, $0.y, $0.z] }
-        vertexCount = mesh.positions.count
+        let packed = positions.flatMap { [$0.x, $0.y, $0.z] }
+        vertexCount = positions.count
+        // Each point's triangles, for its normal.
+        var faceCounts = [UInt32](repeating: 0, count: vertexCount + 1)
+        for index in indices { faceCounts[Int(index) + 1] += 1 }
+        for i in 1...vertexCount { faceCounts[i] += faceCounts[i - 1] }
+        var fill = faceCounts
+        var faceList = [UInt32](repeating: 0, count: indices.count)
+        for (k, index) in indices.enumerated() {
+            faceList[Int(fill[Int(index)])] = UInt32(k / 3)
+            fill[Int(index)] += 1
+        }
+        let a = positions[Int(indices[0])], b = positions[Int(indices[1])], c = positions[Int(indices[2])]
+        winding = simd_dot(simd_cross(b - a, c - a), a) >= 0 ? 1 : -1
         guard
             let positionBuffer = device.makeBuffer(
                 bytes: packed, length: packed.count * MemoryLayout<Float>.stride),
             let indexBuffer = device.makeBuffer(
-                bytes: mesh.indices, length: mesh.indices.count * MemoryLayout<UInt32>.stride),
-            // Three float4s per vertex: position, normal, smoothed normal.
+                bytes: indices, length: indices.count * MemoryLayout<UInt32>.stride),
+            let faceStartBuffer = device.makeBuffer(
+                bytes: faceCounts, length: faceCounts.count * MemoryLayout<UInt32>.stride),
+            let faceListBuffer = device.makeBuffer(
+                bytes: faceList, length: faceList.count * MemoryLayout<UInt32>.stride),
+            // Two float4s per vertex: position, normal.
             let surfaceBuffer = device.makeBuffer(
-                length: vertexCount * 3 * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate)
+                length: vertexCount * 2 * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate)
         else { throw OrbRendererError.resourceCreationFailed("mesh buffers") }
         self.positionBuffer = positionBuffer
         self.indexBuffer = indexBuffer
+        self.faceStartBuffer = faceStartBuffer
+        self.faceListBuffer = faceListBuffer
         self.surfaceBuffer = surfaceBuffer
-        indexCount = mesh.indices.count
+        indexCount = indices.count
+        fluid = OrbFluid(renderLevels: levels, motion: theme.motion)
 
         let pin = OrbMesh.pin()
         guard
@@ -168,57 +195,77 @@ public final class OrbRenderer {
         self.pinIndexBuffer = pinIndexBuffer
         pinIndexCount = pin.indices.count
 
-        spikeBases = SpikeBase.make(count: OrbLook.spikeCount, motion: theme.motion)
     }
 
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
     /// colour with alpha 0 so everything around the orb stays transparent.
     /// - Parameters:
-    ///   - time: seconds since the animation started; drives spin and warble.
+    ///   - time: seconds since the animation started; drives the spin and the
+    ///     hover ripple.
     ///   - aspect: drawable width / height.
-    ///   - wallTime: now, in seconds since the reference date, the clock marks'
-    ///     kicks are on. Leave it out to use `time` (offscreen renders, tests).
+    ///   - wallTime: now, in seconds since the reference date: the clock the
+    ///     fluid runs on, as marks' events are. Leave it out to use `time`
+    ///     (offscreen renders, tests).
     ///   - spinTime: the clock the rotation runs on, which the app holds still
     ///     while a peek is open. Leave it out to spin with `time`.
     public func encode(
         into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float,
         wallTime: Double? = nil, spinTime: Double? = nil
     ) {
-        let drawnMarks = marks.prefix(OrbLook.maxMarks)
-        // Per-frame shape data: two entries per spike (body, then tip), then
-        // two per drop. Small enough for setBytes (under 4 KB), so no buffer
-        // juggling.
-        let shape = Self.shapeData(spikes: spikeBases, time: time, dropSpeed: theme.motion.dropSpeed)
-        var spikes = shape.data
+        let drawnMarks = Array(marks.prefix(OrbLook.maxMarks))
+        // Step the fluid to now: towers chase their magnets, waves spread.
+        fluid.advance(to: wallTime ?? time, marks: drawnMarks)
+        var heights: [String: Float] = [:]
+        for mark in drawnMarks { heights[mark.sessionID] = fluid.towerHeight(mark.sessionID) }
+        towerHeights = heights
         let rings = hoverRings.filter { !$0.isOver(at: time) }.suffix(OrbLook.maxHoverRings)
         var hoverData = rings.flatMap { $0.shaderData(at: time) }
         if hoverData.isEmpty { hoverData = [.zero] }
         var uniforms = Self.uniforms(
-            time: time, aspect: aspect, spikeCount: spikeBases.count, dropCount: shape.dropCount,
-            markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime, theme: theme)
-        var pins = OrbPins.instanceData(Array(drawnMarks))
-        // Three entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
-        // Marks keep wall-clock time: their kicks are when questions were asked.
-        var markData = drawnMarks.flatMap { $0.shaderData(at: wallTime ?? time) }
+            time: time, aspect: aspect, markCount: drawnMarks.count, hoverCount: rings.count, spinTime: spinTime,
+            theme: theme)
+        var pins = OrbPins.instanceData(drawnMarks, heights: heights)
+        // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
+        var markData = drawnMarks.flatMap {
+            $0.shaderData(height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID))
+        }
         if markData.isEmpty { markData = [.zero] }
+        // A fresh buffer each frame: frames in flight still read theirs.
+        let waves = fluid.renderHeights()
+        guard
+            let waveBuffer = device.makeBuffer(
+                bytes: waves, length: waves.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+        else { return }
 
-        // Displace the surface once, for the orb and its ink passes.
-        guard let compute = commandBuffer.makeComputeCommandEncoder() else { return }
-        compute.label = "Orb surface"
+        // Displace the surface once, for the orb and its ink passes: first
+        // every point, then (in a second encoder, so the first has finished)
+        // the normals from the triangles round each one.
         var count = UInt32(vertexCount)
-        compute.setComputePipelineState(surfacePipeline)
-        compute.setBuffer(positionBuffer, offset: 0, index: 0)
-        compute.setBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
-        compute.setBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
-        compute.setBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
-        compute.setBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
-        compute.setBuffer(surfaceBuffer, offset: 0, index: 6)
-        compute.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 7)
-        let width = min(surfacePipeline.maxTotalThreadsPerThreadgroup, 256)
-        compute.dispatchThreads(
-            MTLSize(width: vertexCount, height: 1, depth: 1),
-            threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
-        compute.endEncoding()
+        let threads = MTLSize(width: vertexCount, height: 1, depth: 1)
+        guard let radius = commandBuffer.makeComputeCommandEncoder() else { return }
+        radius.label = "Orb surface"
+        radius.setComputePipelineState(radiusPipeline)
+        radius.setBuffer(positionBuffer, offset: 0, index: 0)
+        radius.setBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
+        radius.setBuffer(waveBuffer, offset: 0, index: 2)
+        radius.setBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        radius.setBytes(&hoverData, length: hoverData.count * MemoryLayout<SIMD4<Float>>.stride, index: 4)
+        radius.setBuffer(surfaceBuffer, offset: 0, index: 6)
+        radius.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 7)
+        radius.dispatchThreads(threads, threadsPerThreadgroup: Self.group(radiusPipeline))
+        radius.endEncoding()
+        guard let normals = commandBuffer.makeComputeCommandEncoder() else { return }
+        normals.label = "Orb normals"
+        var winding = self.winding
+        normals.setComputePipelineState(normalPipeline)
+        normals.setBuffer(indexBuffer, offset: 0, index: 0)
+        normals.setBuffer(faceStartBuffer, offset: 0, index: 1)
+        normals.setBuffer(faceListBuffer, offset: 0, index: 2)
+        normals.setBytes(&winding, length: MemoryLayout<Float>.stride, index: 3)
+        normals.setBuffer(surfaceBuffer, offset: 0, index: 6)
+        normals.setBytes(&count, length: MemoryLayout<UInt32>.stride, index: 7)
+        normals.dispatchThreads(threads, threadsPerThreadgroup: Self.group(normalPipeline))
+        normals.endEncoding()
 
         if readsFramebuffer, let target = pass.colorAttachments[0].texture {
             pass.colorAttachments[1].texture = solidDepthTexture(matching: target)
@@ -257,7 +304,7 @@ public final class OrbRenderer {
         // pushed out along their normals with the faces towards the viewer
         // culled. Drawn after the solids, so the depth test keeps only the rim
         // sticking out past them: round the silhouette (the outer outline), and
-        // where a spike's edge stands in front of the body (interior lines).
+        // where a tower's edge stands in front of the body (interior lines).
         guard case .cel(let cel) = theme.shading else {
             encoder.endEncoding()
             return
@@ -281,6 +328,10 @@ public final class OrbRenderer {
                 indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
         }
         encoder.endEncoding()
+    }
+
+    private static func group(_ pipeline: MTLComputePipelineState) -> MTLSize {
+        MTLSize(width: min(pipeline.maxTotalThreadsPerThreadgroup, 256), height: 1, depth: 1)
     }
 
     /// A tile-memory texture for the solids' depth, the size and sample count
@@ -316,28 +367,6 @@ public final class OrbRenderer {
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 
-    /// The per-frame shape data the vertex shader reads from buffer 2, and how
-    /// many drops it holds.
-    static func shapeData(
-        spikes: [SpikeBase], time: Double, dropSpeed: Float = OrbLook.dropSpeed
-    ) -> (data: [SIMD4<Float>], dropCount: Int) {
-        // Drops recent enough that a ring of theirs may have kicked a spike
-        // that is still bouncing.
-        let longestRingDown = spikes.map(\.spring.ringDownTime).max() ?? 0
-        let recentDrops = Drop.landed(from: time - OrbLook.dropLifetime - longestRingDown, to: time)
-        let aliveDrops = Drop.alive(at: time)
-
-        var data: [SIMD4<Float>] = []
-        data.reserveCapacity(spikes.count * 2 + aliveDrops.count * 2)
-        for spike in spikes {
-            let state = spike.state(at: time, drops: recentDrops, dropSpeed: dropSpeed)
-            data.append(state.body)
-            data.append(state.tip)
-        }
-        for drop in aliveDrops { data += drop.shaderData(at: time, speed: dropSpeed) }
-        return (data.isEmpty ? [.zero] : data, aliveDrops.count)
-    }
-
     /// The orb's spin and tilt at `spinTime`: object space to view space.
     static func modelMatrix(spinTime: Double, rotationSpeed: Float = OrbLook.rotationSpeed) -> simd_float4x4 {
         let spin = Float(spinTime.truncatingRemainder(dividingBy: 2 * .pi / Double(rotationSpeed)))
@@ -346,13 +375,12 @@ public final class OrbRenderer {
     }
 
     static func uniforms(
-        time: Double, aspect: Float, spikeCount: Int, dropCount: Int, markCount: Int = 0, hoverCount: Int = 0,
+        time: Double, aspect: Float, markCount: Int = 0, hoverCount: Int = 0,
         spinTime: Double? = nil, theme: OrbTheme = .default
     ) -> OrbUniforms {
-        let motion = theme.motion
-        let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: motion.rotationSpeed)
+        let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: theme.motion.rotationSpeed)
 
-        // Orthographic: the farthest spike tip reaches `viewFill` of the view's
+        // Orthographic: the farthest tower tip reaches `viewFill` of the view's
         // half-extent along its shorter side. Nearer points get smaller depth.
         let s = OrbGeometry.projectionScale
         let r = OrbGeometry.maxRadius
@@ -365,37 +393,19 @@ public final class OrbRenderer {
             [0, 0, 0.5, 1]
         ))
 
-        // Keep the time fed to the noise small, so float precision holds up
-        // after the app has been running for days.
-        let warbleTime = Float(time.truncatingRemainder(dividingBy: 3600))
-
-        // Spikes are only evaluated within this reach of their axis: their
-        // widest body, with every width multiplier at its maximum.
-        let widestSpike = OrbLook.spikeWidth * (1 + OrbLook.spikeWidthVariation)
-            * (1 + OrbLook.spikeWidthBreath) * (1 + motion.flankRingAmount)
-        let spikeReachCos = cos(min(2.5 * widestSpike, .pi))
+        // Marks are only evaluated within this reach of their anchor: past
+        // three tower widths and three valley widths, both have died away.
+        let reach = 3 * max(OrbLook.towerWidth, OrbLook.valleyWidth * 1.5)
 
         return OrbUniforms(
             model: model,
             projection: projection,
-            spike: [OrbLook.spikeHeight, OrbLook.spikeWidth, OrbLook.spikeTipNarrowness, OrbLook.spikeTipShare],
-            flankRing: [
-                spikeReachCos, motion.flankRingAmount, 2 * .pi / OrbLook.flankRingLength,
-                wavePhase(time: time, speed: motion.flankRingSpeed, length: OrbLook.flankRingLength),
-            ],
-            warble: [motion.warbleAmplitude, motion.warbleSpeed, OrbLook.warbleScale, warbleTime],
-            warbleDetail: [
-                Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, motion.warbleGain,
-                OrbLook.warbleOctaveSpeedup,
-            ],
-            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(dropCount), OrbLook.flankRingReach],
-            drop: [2 * .pi / OrbLook.dropWavelength, 0, 0, 0],
-            marks: [
-                Float(markCount), 2 * .pi / OrbLook.valleyRippleLength, OrbLook.peakWidth, OrbLook.valleyWidth,
-            ],
+            tower: [OrbLook.towerWidth, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
+            // The hover ripple is kept out to here round a mark.
+            marks: [Float(markCount), cos(min(reach, .pi)), max(OrbLook.towerWidth * 1.5, OrbLook.valleyWidth * 1.8), 0],
             pin: SIMD4<Float>(OrbLook.pinColor, 0),
             hover: [Float(hoverCount), OrbLook.hoverRingWidth, 0, 0],
-            material: [0, 0, theme.ambient, Float(spikeCount)],
+            material: [0, 0, theme.ambient, 0],
             color: SIMD4<Float>(theme.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),
             shading: [0, 0, 0, 0], cel: .zero, celThresholds: .zero, celTones: .zero,
@@ -411,13 +421,6 @@ public final class OrbRenderer {
         return out
     }
 
-    /// Phase, in 0..<2π, of a wave with crests `length` apart travelling at
-    /// `speed`. Worked out in double and wrapped, so the wave never jumps
-    /// however long the app runs.
-    static func wavePhase(time: Double, speed: Float, length: Float) -> Float {
-        let cycles = time * Double(speed) / Double(length)
-        return Float((cycles - cycles.rounded(.down)) * 2 * .pi)
-    }
 }
 
 extension OrbUniforms {
@@ -439,93 +442,22 @@ extension OrbUniforms {
     }
 }
 
-// MARK: - Spike motion
+// MARK: - Per-frame mark data
 
-/// One spike's resting direction, its fixed size and lean, its spring, and
-/// the fixed random phases that make it sway and wobble on its own rhythm, so
-/// the orb moves like liquid rather than pulsing in lockstep.
-struct SpikeBase {
-    var direction: SIMD3<Float>
-    /// Two tangent axes to sway along.
-    var tangentA: SIMD3<Float>
-    var tangentB: SIMD3<Float>
-    /// Phases and rates for sway (x, y), width breathing (z) and tip wobble (w).
-    var phases: SIMD4<Float>
-    var rates: SIMD4<Float>
-    /// Fixed multipliers on the average height and width.
-    var heightScale: Float
-    var widthScale: Float
-    /// Fixed tangent offset of the tip from the body's axis, in radians.
-    var lean: SIMD3<Float>
-    /// The magnet's pull: how this spike bounces when kicked.
-    var spring: Spring
-    /// When this spike gets kicked on its own.
-    var kicks: KickSchedule
-
-    static func make(count: Int, motion: OrbTheme.Motion = .standard) -> [SpikeBase] {
-        var rng = SplitMix64(seed: 0x0_11_C1D)
-        func signed4() -> SIMD4<Float> {
-            SIMD4<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned(), rng.nextSigned())
-        }
-        return OrbMesh.spikeDirections(count: count).map { d in
-            let helper: SIMD3<Float> = abs(d.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
-            let a = simd_normalize(simd_cross(d, helper))
-            let b = simd_cross(d, a)
-            let phases = signed4() * .pi
-            // Rates between 0.6x and 1.4x, so no two spikes stay in step.
-            let rates = signed4() * 0.4 + 1
-            let heightScale = 1 + OrbLook.spikeHeightVariation * rng.nextSigned()
-            let widthScale = 1 + OrbLook.spikeWidthVariation * rng.nextSigned()
-            let leanAngle = rng.nextSigned() * .pi
-            let lean = (a * cos(leanAngle) + b * sin(leanAngle)) * OrbLook.spikeTipLean
-            let spring = Spring(
-                frequency: Double(motion.spikeBounceFrequency * (1 + OrbLook.spikeBounceFrequencySpread * rng.nextSigned())),
-                damping: Double(motion.spikeBounceDamping * (1 + OrbLook.spikeBounceDampingSpread * rng.nextSigned())))
-            let kicks = KickSchedule(
-                interval: OrbLook.spikeKickInterval * Double(1 + 0.3 * rng.nextSigned()),
-                irregularity: OrbLook.spikeKickIrregularity,
-                strength: Double(OrbLook.spikeKickStrength),
-                seed: rng.next())
-            return SpikeBase(
-                direction: d, tangentA: a, tangentB: b, phases: phases, rates: rates,
-                heightScale: heightScale, widthScale: widthScale, lean: lean, spring: spring, kicks: kicks)
-        }
-    }
-
-    /// The kicks still ringing at `time`: its own, plus one each time a drop's
-    /// ring has passed under it.
-    func recentKicks(at time: Double, drops: [Drop], dropSpeed: Float = OrbLook.dropSpeed) -> [Kick] {
-        let since = time - spring.ringDownTime
-        var all = kicks.kicks(from: since, to: time)
-        for drop in drops {
-            let distance = Double(acos(min(max(simd_dot(direction, drop.centre), -1), 1)))
-            let reachedAfter = distance / Double(dropSpeed)
-            let reached = drop.time + reachedAfter
-            guard reached >= since, reached <= time else { continue }
-            let ring = Drop.amplitude(age: reachedAfter) / Double(OrbLook.dropAmplitude)
-            if ring > 0 { all.append(Kick(time: reached, strength: Double(OrbLook.spikeRingKickStrength) * ring)) }
-        }
-        return all
-    }
-
-    /// At `time`: the body's direction (xyz) and height multiplier (w), and the
-    /// tip's direction (xyz) and the spike's width multiplier (w).
-    func state(
-        at time: Double, drops: [Drop] = [], dropSpeed: Float = OrbLook.dropSpeed
-    ) -> (body: SIMD4<Float>, tip: SIMD4<Float>) {
-        // Wrap time so the sines keep full float precision on long runs.
-        let t = Float(time.truncatingRemainder(dividingBy: 10_000)) * OrbLook.spikeMotionSpeed
-        let x = rates * t + phases
-        let sway = (tangentA * sin(x.x) + tangentB * sin(x.y * 1.3)) * OrbLook.spikeSway
-        let bodyDirection = simd_normalize(direction + sway)
-
-        let width = widthScale * (1 + OrbLook.spikeWidthBreath * sin(x.z))
-        let wobble = (tangentA * sin(x.w * 1.1) + tangentB * sin(x.w * 0.8 + 1.9)) * OrbLook.spikeTipWobble
-        let tipDirection = simd_normalize(bodyDirection + lean + wobble)
-
-        let bounce = Float(spring.displacement(
-            at: time, kicks: recentKicks(at: time, drops: drops, dropSpeed: dropSpeed), limit: Double(OrbLook.spikeBounceLimit)))
-        return (SIMD4<Float>(bodyDirection, heightScale * (1 + bounce)), SIMD4<Float>(tipDirection, width))
+extension Mark {
+    /// The two entries the shader reads for this mark, with its tower at
+    /// `height` and moving at `speed` (from the fluid):
+    /// - anchor (xyz) and tower height (w);
+    /// - tower tip direction (xyz): leaning with the bounce, in a direction
+    ///   fixed per session; and valley mound height (w).
+    func shaderData(height: Float, speed: Float) -> [SIMD4<Float>] {
+        let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
+        let a = simd_normalize(simd_cross(anchor, helper))
+        let b = simd_cross(anchor, a)
+        let side = a * cos(phase) + b * sin(phase)
+        let lean = max(-0.08, min(0.08, OrbLook.towerTipLean * speed))
+        let tip = simd_normalize(anchor + side * lean)
+        return [SIMD4<Float>(anchor, height), SIMD4<Float>(tip, valley)]
     }
 }
 

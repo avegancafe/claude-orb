@@ -55,22 +55,18 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public struct Motion: Equatable, Sendable {
         /// Spin around the orb's own axis, in radians per second.
         public var rotationSpeed: Float
-        /// Warble height, as a fraction of the core radius.
-        public var warbleAmplitude: Float
-        /// How fast the warble churns.
-        public var warbleSpeed: Float
-        /// How much weaker each finer warble layer is.
-        public var warbleGain: Float
-        /// Rings of bulge running up each spike, as a fraction of its width.
-        public var flankRingAmount: Float
-        /// Spikes' average bounce frequency (ω), in radians per second.
-        public var spikeBounceFrequency: Float
-        /// Spikes' average damping ratio (ζ).
-        public var spikeBounceDamping: Float
-        /// How fast drop rings spread, in radians per second.
-        public var dropSpeed: Float
-        /// How fast flank rings climb the spikes, in radians per second.
-        public var flankRingSpeed: Float
+        /// Magnets' average spring frequency (ω), in radians per second: how
+        /// fast towers bob.
+        public var magnetFrequency: Float
+        /// Magnets' damping ratio (ζ): lower rings longer, 1 doesn't bounce.
+        public var magnetDamping: Float
+        /// Wave speed c, in radians of the sphere per second.
+        public var waveSpeed: Float
+        /// Wave damping γ, per second: how fast the waves die away.
+        public var waveDamping: Float
+        /// Wave stiffness k, per second squared: how hard the surface is
+        /// pulled back to round, so long swells settle too.
+        public var waveStiffness: Float
     }
 
     /// Stable name, kept in the settings.
@@ -114,7 +110,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             outlineTone: OrbLook.outlineTone, interiorLineThreshold: OrbLook.interiorLineThreshold,
             interiorLineWidth: OrbLook.interiorLineWidth, interiorLineFade: OrbLook.interiorLineFade,
             edgeSoftness: OrbLook.celEdgeSoftness)),
-        motion: .calmed, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
+        motion: .standard, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
 
     /// Every theme, in menu order.
     public static let all: [OrbTheme] = [.ferrofluid, .cel]
@@ -128,22 +124,11 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
 }
 
 extension OrbTheme.Motion {
-    /// The fluid's motion as `OrbLook` sets it.
+    /// The fluid's motion as `OrbLook` and these placeholders set it.
+    // PROVISIONAL: "How does the orb look and move?"
     public static let standard = OrbTheme.Motion(
-        rotationSpeed: OrbLook.rotationSpeed, warbleAmplitude: OrbLook.warbleAmplitude,
-        warbleSpeed: OrbLook.warbleSpeed, warbleGain: OrbLook.warbleGain, flankRingAmount: OrbLook.flankRingAmount,
-        spikeBounceFrequency: OrbLook.spikeBounceFrequency, spikeBounceDamping: OrbLook.spikeBounceDamping,
-        dropSpeed: OrbLook.dropSpeed, flankRingSpeed: OrbLook.flankRingSpeed)
-
-    /// The standard motion with its fine detail damped, for Cel: on twos,
-    /// small fast motion reads as noise.
-    public static let calmed: OrbTheme.Motion = {
-        var m = OrbTheme.Motion.standard
-        m.warbleAmplitude = OrbLook.celWarbleAmplitude
-        m.warbleGain = OrbLook.celWarbleGain
-        m.flankRingAmount = OrbLook.celFlankRingAmount
-        return m
-    }()
+        rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: 6, magnetDamping: 0.14,
+        waveSpeed: 0.45, waveDamping: 0.9, waveStiffness: 2)
 }
 
 extension OrbTheme: CustomStringConvertible {

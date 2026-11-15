@@ -2,11 +2,11 @@ import Foundation
 
 /// What a session is doing right now. The orb shows it by motion, never color.
 public enum LiveState: String, Equatable, Sendable {
-    /// The session needs the user: its peak twitches and a pin stands at the anchor.
+    /// The session needs the user: its tower bobs and a pin stands at its tip.
     case waiting
-    /// The session is working: its valley ripples.
+    /// The session is working: rings ripple out from its tower's foot.
     case working
-    /// The session has stopped: its marks go still.
+    /// The session has stopped: its tower has snapped back to a valley.
     case done
 }
 
@@ -30,12 +30,16 @@ public struct OrbSession: Equatable, Sendable {
     /// The point on the orb's surface (a unit vector) where this session's
     /// marks are made. Fixed once assigned.
     public let anchor: SIMD3<Double>
-    /// How many questions the session has asked: one peak each.
+    /// How many questions the session has asked: each yanks its tower.
     public var questionCount: Int
     /// When each question was asked.
     public var questionTimes: [Date]
-    /// How much work the session has done, in seconds: drives the valley.
+    /// How much work the session has done, in seconds: how hard its magnet pulls.
     public var workSeconds: Double
+    /// When its latest work events came in (the last few only). Each pulls
+    /// its tower a little harder for a moment. Not kept in the history: it
+    /// only matters while the session is live.
+    public var workTimes: [Date] = []
     /// The text of the latest AskUserQuestion, for the peek. Nil for permission
     /// prompts, which carry no question text.
     public var lastQuestion: String?

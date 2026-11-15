@@ -10,8 +10,8 @@ struct PinTests {
 
     static func mark(facing view: SIMD3<Float>, state: LiveState = .waiting, id: String = "s", spinTime: Double = 0) -> Mark {
         Mark(
-            anchor: OrbRenderer.objectDirection(forView: view, time: spinTime), peakHeight: 0.3,
-            valleyDepth: 0.1, liveState: state, phase: 0.5, sessionID: id)
+            anchor: OrbRenderer.objectDirection(forView: view, time: spinTime), pull: 0.3,
+            valley: 0, liveState: state, phase: 0.5, sessionID: id)
     }
 
     @Test func aPinFacingTheViewerProjectsToTheCentre() throws {
@@ -24,7 +24,7 @@ struct PinTests {
     @Test func aPinOffToTheSideProjectsWhereItStands() throws {
         let mark = Self.mark(facing: [1, 0, 1])
         let spot = try #require(OrbPins.spots(marks: [mark], spinTime: 0, viewSize: Self.view).first)
-        // Its head is (1 + peak + stem) object units out, at 45° from the viewer.
+        // Its head is (1 + tower + stem) object units out, at 45° from the viewer.
         let pointsPerUnit = 150 * Double(OrbGeometry.projectionScale)
         let expected = 150 + (1.3 + Double(OrbLook.pinStemLength)) * sin(.pi / 4) * pointsPerUnit
         #expect(abs(Double(spot.centre.x) - expected) < 0.5)
@@ -51,6 +51,16 @@ struct PinTests {
         #expect(OrbPins.hit(CGPoint(x: 150 + 40, y: 150), marks: [near], spinTime: 0, viewSize: Self.view) == nil)
     }
 
+    @Test func pinsStandOnTheTowerAsDrawn() throws {
+        // A bouncing tower carries its pin: the drawn height wins over the pull.
+        let mark = Self.mark(facing: [1, 0, 0])
+        let resting = try #require(OrbPins.spots(marks: [mark], spinTime: 0, viewSize: Self.view).first)
+        let stretched = try #require(
+            OrbPins.spots(marks: [mark], heights: ["s": 0.5], spinTime: 0, viewSize: Self.view).first)
+        let pointsPerUnit = 150 * Double(OrbGeometry.projectionScale)
+        #expect(abs(Double(stretched.centre.x - resting.centre.x) - 0.2 * pointsPerUnit) < 0.5)
+    }
+
     @Test func pinsFollowTheSpinClock() throws {
         // The same mark lands somewhere else once the orb has turned.
         let mark = Self.mark(facing: [0, 0, 1])
@@ -58,7 +68,7 @@ struct PinTests {
         let later = try #require(OrbPins.spots(marks: [mark], spinTime: 2, viewSize: Self.view).first)
         #expect(abs(later.centre.x - now.centre.x) > 10)
         // The renderer holds the spin on that clock too.
-        let held = OrbRenderer.uniforms(time: 9, aspect: 1, spikeCount: 0, dropCount: 0, spinTime: 2).model
+        let held = OrbRenderer.uniforms(time: 9, aspect: 1, spinTime: 2).model
         #expect(held == OrbRenderer.modelMatrix(spinTime: 2))
     }
 
@@ -103,7 +113,7 @@ struct PinRenderTests {
     @Test func aWaitingSessionGetsARedPinAtItsAnchor() throws {
         let time = 2.0
         let anchor = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
-        let waiting = Mark(anchor: anchor, peakHeight: 0.3, valleyDepth: 0.1, liveState: .waiting, phase: 0.5)
+        let waiting = Mark(anchor: anchor, pull: 0.3, valley: 0.05, liveState: .waiting, phase: 0.5)
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [waiting])
         #expect(Self.redPixels(pixel, size: size, near: (size / 2, size / 2), radius: 8) > 8)
     }
@@ -112,7 +122,7 @@ struct PinRenderTests {
     func otherSessionsGetNoRedAtAll(state: LiveState) throws {
         let time = 2.0
         let anchor = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
-        let mark = Mark(anchor: anchor, peakHeight: 0.3, valleyDepth: 0.1, liveState: state, phase: 0.5)
+        let mark = Mark(anchor: anchor, pull: 0.3, valley: 0.05, liveState: state, phase: 0.5)
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [mark])
         #expect(Self.redPixels(pixel, size: size) == 0)
     }
@@ -153,7 +163,7 @@ struct PinRenderTests {
         #expect(bare > 20, "the hover ring barely changed the bare surface: \(bare)")
 
         // A mark right under the ring keeps it out of its valley entirely.
-        let mark = Mark(anchor: centre, peakHeight: 0.3, valleyDepth: 0.1, liveState: .done, phase: 0)
+        let mark = Mark(anchor: centre, pull: 0.3, valley: 0.05, liveState: .done, phase: 0)
         let marked = try difference(image([], [mark]), image([ring], [mark]))
         #expect(marked == 0, "the hover ring moved a mark: \(marked) pixels")
     }

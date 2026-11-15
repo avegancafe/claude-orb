@@ -1,12 +1,32 @@
 import Foundation
 import simd
 
-/// Geometry the orb is built from. The vertex shader displaces these unit
-/// directions into spikes and warble.
+/// Geometry the orb is built from. The surface kernel displaces these unit
+/// directions into towers, valleys and waves.
 public enum OrbMesh {
-    /// A unit icosphere: evenly spread vertices, so spike tips look the same
+    /// A unit icosphere: evenly spread vertices, so tower tips look the same
     /// everywhere on the orb (a UV sphere would bunch vertices at the poles).
     public static func icosphere(subdivisions: Int) -> (positions: [SIMD3<Float>], indices: [UInt32]) {
+        let levels = icosphereLevels(subdivisions: subdivisions)
+        return (levels.positions, levels.indices[subdivisions])
+    }
+
+    /// Every level of a unit icosphere at once. A level's vertices are the
+    /// first ones of the next level (subdividing only appends midpoints), so
+    /// a coarse level is a subset of a fine one, and every added vertex has
+    /// two parents: the ends of the edge it splits.
+    public struct Levels {
+        /// All vertices of the finest level.
+        public var positions: [SIMD3<Float>]
+        /// Triangle indices for each level, 0 (the icosahedron) first.
+        public var indices: [[UInt32]]
+        /// How many vertices each level has.
+        public var vertexCounts: [Int]
+        /// For each vertex past the icosahedron's 12, the edge it splits.
+        public var parents: [SIMD2<UInt32>]
+    }
+
+    public static func icosphereLevels(subdivisions: Int) -> Levels {
         let t: Float = (1 + Float(5).squareRoot()) / 2
         var positions: [SIMD3<Float>] = [
             [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
@@ -20,12 +40,15 @@ public enum OrbMesh {
             [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
         ]
 
+        var levels = Levels(
+            positions: [], indices: [faces.flatMap { [$0.x, $0.y, $0.z] }], vertexCounts: [positions.count], parents: [])
         for _ in 0..<subdivisions {
             var midpoints: [UInt64: UInt32] = [:]
             func midpoint(_ a: UInt32, _ b: UInt32) -> UInt32 {
                 let key = UInt64(min(a, b)) << 32 | UInt64(max(a, b))
                 if let index = midpoints[key] { return index }
                 positions.append(simd_normalize((positions[Int(a)] + positions[Int(b)]) / 2))
+                levels.parents.append(SIMD2(a, b))
                 let index = UInt32(positions.count - 1)
                 midpoints[key] = index
                 return index
@@ -37,8 +60,11 @@ public enum OrbMesh {
                 next += [[f.x, ab, ca], [f.y, bc, ab], [f.z, ca, bc], [ab, bc, ca]]
             }
             faces = next
+            levels.indices.append(faces.flatMap { [$0.x, $0.y, $0.z] })
+            levels.vertexCounts.append(positions.count)
         }
-        return (positions, faces.flatMap { [$0.x, $0.y, $0.z] })
+        levels.positions = positions
+        return levels
     }
 
     /// A pin standing along +y from the origin: a thin open stem up to
@@ -80,46 +106,9 @@ public enum OrbMesh {
         }
         return (vertices, indices)
     }
-
-    /// `count` spike directions spread over the sphere on a Fibonacci spiral,
-    /// each pushed well off its spiral spot by a fixed pseudo-random jitter so
-    /// the orb looks grown rather than machined. A nudge that would land within
-    /// `minSeparation` radians of an earlier spike is retried smaller, so
-    /// spikes never stack. Deterministic: the same count always gives the
-    /// same orb.
-    public static func spikeDirections(
-        count: Int,
-        jitter: Float = OrbLook.spikeJitter,
-        minSeparation: Float = OrbLook.spikeMinSeparation
-    ) -> [SIMD3<Float>] {
-        guard count > 0 else { return [] }
-        var rng = SplitMix64(seed: 0x0_5EED_0F_0B)
-        let golden: Float = .pi * (3 - Float(5).squareRoot())
-        let maxDot = cos(minSeparation)
-        let attempts = 16
-        var directions: [SIMD3<Float>] = []
-        for i in 0..<count {
-            let y: Float = 1 - 2 * (Float(i) + 0.5) / Float(count)
-            let r: Float = (1 - y * y).squareRoot()
-            let phi: Float = golden * Float(i)
-            let base = SIMD3<Float>(cos(phi) * r, y, sin(phi) * r)
-            var chosen = base
-            for attempt in 0..<attempts {
-                let scale = jitter * (1 - Float(attempt) / Float(attempts))
-                let nudge = SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) * scale
-                let candidate = simd_normalize(base + nudge)
-                if directions.allSatisfy({ simd_dot($0, candidate) < maxDot }) {
-                    chosen = candidate
-                    break
-                }
-            }
-            directions.append(chosen)
-        }
-        return directions
-    }
 }
 
-/// Tiny deterministic PRNG, so the spike layout never changes between runs.
+/// Tiny deterministic PRNG, so random-looking motion is the same every run.
 struct SplitMix64 {
     private var state: UInt64
     init(seed: UInt64) { state = seed }

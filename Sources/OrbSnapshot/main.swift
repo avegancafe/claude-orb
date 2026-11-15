@@ -12,6 +12,12 @@
 // (eroded). With `--demo-hover`, a hover ripple spreads from the middle.
 // `--theme cel` picks a theme (default ferrofluid); a stepped theme's time is
 // held to the start of its step, as the app does.
+//
+// The fluid starts at rest, so a single moment shows no waves. A scenario
+// plays a few seconds of events through it first and renders the end:
+// `--scenario towers` raises three working and waiting towers on the side
+// facing the viewer, with work coming in and a question; `--scenario
+// snapback` ends a long session 0.35 s before the frame, mid snap-back.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -25,6 +31,11 @@ var themeID = OrbTheme.default.id
 var rest = Array(CommandLine.arguments)
 if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
     themeID = rest[i + 1]
+    rest.removeSubrange(i...(i + 1))
+}
+var scenario: String?
+if let i = rest.firstIndex(of: "--scenario"), i + 1 < rest.count {
+    scenario = rest[i + 1]
     rest.removeSubrange(i...(i + 1))
 }
 guard let theme = OrbTheme.named(themeID) else {
@@ -52,6 +63,14 @@ if demoMarks { renderer.marks = demoSessionMarks(at: time) }
 if demoHover {
     let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time)
     renderer.hoverRings = [HoverRing(origin: middle, startTime: time - 0.35)]
+}
+switch scenario {
+case nil: break
+case "towers": playTowers(renderer, until: time)
+case "snapback": playSnapBack(renderer, until: time)
+default:
+    FileHandle.standardError.write("unknown scenario \(scenario!); towers or snapback\n".data(using: .utf8)!)
+    exit(2)
 }
 let texture = try renderer.renderOffscreen(width: side, height: side, time: time)
 
@@ -136,4 +155,56 @@ func demoSessionMarks(at time: Double) -> [Mark] {
         session("demo-eroded", view: [0.78, -0.48, 0.40], state: .done, questions: 6, workMinutes: 30, idleDays: 4),
     ]
     return OrbMarks.marks(from: sessions, now: now)
+}
+
+// MARK: - Scenarios
+
+/// A session's mark facing the viewer along `view` at `time`, after `minutes` of work.
+func scenarioMark(
+    _ id: String, view: SIMD3<Float>, at time: Double, state: LiveState, minutes: Double,
+    questions: [Double] = [], work: [Double] = []
+) -> Mark {
+    Mark(
+        anchor: OrbRenderer.objectDirection(forView: view, time: time),
+        pull: OrbMarks.pull(workSeconds: minutes * 60), valley: OrbMarks.valley(workSeconds: minutes * 60),
+        liveState: state, phase: Float(id.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 97) / 97 * 2 * .pi,
+        questionTimes: questions, workTimes: work, sessionID: id)
+}
+
+/// Steps the fluid through `marks(t)` from `start` to `end`, as the app would.
+func play(_ renderer: OrbRenderer, from start: Double, to end: Double, marks: (Double) -> [Mark]) {
+    var t = start
+    while t < end - 1e-9 {
+        t = min(t + 1.0 / 30, end)
+        renderer.marks = marks(t)
+        renderer.fluid.advance(to: t, marks: renderer.marks)
+    }
+}
+
+/// Three magnets appear 2.4 s before `time`: two working (work arriving
+/// every 1.2 s) and one waiting, yanked by its question 1.1 s in.
+func playTowers(_ renderer: OrbRenderer, until time: Double) {
+    let start = time - 2.4
+    renderer.fluid.advance(to: start, marks: [])
+    play(renderer, from: start, to: time) { t in
+        let work = stride(from: start + 0.3, through: t, by: 1.2).map { $0 }
+        return [
+            scenarioMark("towers-a", view: [0.45, 0.35, 0.82], at: time, state: .working, minutes: 45, work: work),
+            scenarioMark("towers-b", view: [-0.55, -0.15, 0.82], at: time, state: .working, minutes: 8, work: work),
+            scenarioMark(
+                "towers-c", view: [-0.15, 0.62, 0.77], at: time, state: .waiting, minutes: 20,
+                questions: [start + 1.1]),
+            scenarioMark("towers-d", view: [0.3, -0.7, 0.65], at: time, state: .done, minutes: 90),
+        ]
+    }
+}
+
+/// A session that has worked for an hour ends 0.35 s before `time`.
+func playSnapBack(_ renderer: OrbRenderer, until time: Double) {
+    let end = time - 0.35
+    let view: SIMD3<Float> = [0.35, 0.25, 0.9]
+    renderer.fluid.advance(to: end - 2, marks: [scenarioMark("snap", view: view, at: time, state: .working, minutes: 60)])
+    play(renderer, from: end - 2, to: time) { t in
+        [scenarioMark("snap", view: view, at: time, state: t < end ? .working : .done, minutes: 60)]
+    }
 }

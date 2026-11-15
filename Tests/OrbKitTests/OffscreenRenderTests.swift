@@ -83,7 +83,7 @@ struct OffscreenRenderTests {
         // Cel shading: the lit area is the bands, the hard highlight and the
         // ink, nothing in between. A little slack for pixels where the GPU
         // rounds a channel the other way.
-        let (pixel, size) = try Self.render(size: 256, time: time, theme: Self.hardCel)
+        let (pixel, size) = try Self.render(size: 256, time: time, marks: Self.towers(at: time), theme: Self.hardCel)
         let (share, opaque) = Self.flatShare(pixel, size: size)
         #expect(opaque > 1000)
         #expect(share >= 0.98, "only \(Int(share * 100))% of the orb's pixels are one of Cel's \(Self.celTones.count) tones at t=\(time)")
@@ -116,6 +116,17 @@ struct OffscreenRenderTests {
         #expect(rows > 40)
         #expect(Double(inked) >= 0.9 * Double(rows), "\(inked) of \(rows) rows start with ink at t=\(time)")
         #expect(Double(dark) >= 0.9 * Double(rows), "\(dark) of \(rows) rows start darker than the shadow band")
+    }
+
+    /// Working sessions whose towers stand round the side of the ball facing
+    /// the viewer at `time`, leaning across the body behind them.
+    static func towers(at time: Double) -> [Mark] {
+        let views: [SIMD3<Float>] = [[0.5, 0.3, 0.8], [-0.6, 0.2, 0.75], [0.1, -0.6, 0.8], [0.7, -0.4, 0.6], [-0.3, 0.7, 0.65]]
+        return views.enumerated().map { i, view in
+            Mark(
+                anchor: OrbRenderer.objectDirection(forView: view, time: time), pull: 0.5, valley: 0.04,
+                liveState: .working, phase: Float(i), sessionID: "tower\(i)")
+        }
     }
 
     /// Cel with some of its settings changed.
@@ -155,7 +166,7 @@ struct OffscreenRenderTests {
         // touches the outer outline: the silhouette and its first pixels stay.
         let thresholds: [Float] = [0.0, 0.15, 0.4, 10]
         let renders = try thresholds.map { t in
-            try Self.render(size: 256, time: time, theme: Self.cel { $0.interiorLineThreshold = t })
+            try Self.render(size: 256, time: time, marks: Self.towers(at: time), theme: Self.cel { $0.interiorLineThreshold = t })
         }
         let counts = renders.map { Self.interiorInk($0.pixel, size: $0.size) }
         for i in 1..<counts.count {
@@ -181,7 +192,7 @@ struct OffscreenRenderTests {
         // connected regions of one tone (8-connected; ink is lines, not a
         // region) across the lit half of the core's disc, where fine detail
         // would break the bands into specks. A rough guard, not an exact count.
-        let (pixel, size) = try Self.render(size: 512, time: time, theme: Self.hardCel)
+        let (pixel, size) = try Self.render(size: 512, time: time, marks: Self.towers(at: time), theme: Self.hardCel)
         let tones = Self.celTones
         let ink = tones.count - 1
         let c = Double(size) / 2, core = c * Double(OrbGeometry.projectionScale) * 0.85
@@ -253,25 +264,10 @@ struct OffscreenRenderTests {
         #expect(pixel(size / 2, size / 2).a == 255)
     }
 
-    @Test func ferrofluidSetsTheOrbsSize() {
-        // Ferrofluid keeps its exact look from before themes only while no
-        // other theme reaches further out; raising Cel's warble or outline
-        // past it would shrink Ferrofluid.
-        let ferrofluid = OrbTheme.ferrofluid.motion
-        let cel = OrbTheme.cel
-        var layers: Float = 0, layer: Float = 1
-        var celLayers: Float = 0, celLayer: Float = 1
-        for _ in 0..<OrbLook.warbleOctaves {
-            layers += layer; layer *= ferrofluid.warbleGain
-            celLayers += celLayer; celLayer *= cel.motion.warbleGain
-        }
-        #expect(ferrofluid.warbleAmplitude * layers >= cel.motion.warbleAmplitude * celLayers + cel.outlineWidth / 1.5)
-    }
-
     @Test func celPosesHoldForAWholeStep() throws {
         // On twos: two moments inside one step render the very same pose,
         // and the next step renders a different one. A waiting session's
-        // twitching peak and pin are on, so the marks' clock is stepped too.
+        // bobbing tower and pin are on, so the fluid's clock is stepped too.
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
         let step = 1 / (try #require(OrbTheme.cel.stepRate))
