@@ -45,14 +45,13 @@ public struct Raindrops: Equatable, Sendable {
     }
 }
 
-/// The click ripple: a press on the bare surface drops a raindrop of your
-/// own there, sized by how hard you press.
+/// The click ripple: a press on the bare surface drops a rock there, sized
+/// by how hard you press.
 ///
-/// It fires a moment after the button goes down (`clickCommitDelay`), soon
-/// enough to feel immediate, late enough that a press turning into a drag
-/// (which moves the window) can call it off; or at once on release, if
-/// that comes first. A press on a pin opens the peek instead, and never
-/// ripples. If the pressure climbs after it fired, the extra goes in too.
+/// It falls when the button comes up, never while it's held: a press that
+/// turns into a drag (which turns the orb, or with cmd moves the window)
+/// drops nothing. A press on a pin opens the peek instead, and never
+/// ripples. The rock is as big as the firmest the press got.
 ///
 /// Strength, as a share of the theme's `clickStrength`:
 /// - Force Touch trackpads report pressure (0...1) while the button is down:
@@ -74,12 +73,10 @@ public struct ClickRipple: Equatable, Sendable {
 
     struct Press: Equatable {
         var direction: SIMD3<Float>
-        var startTime: Double
-        /// The latest pressure and stage, once the device has reported any.
+        /// The firmest pressure and stage reported, once the device has
+        /// reported any.
         var pressure: Float?
         var stage: Int = 1
-        /// How much has gone into the fluid so far; nil until it fires.
-        var delivered: Float?
     }
 
     private(set) var press: Press?
@@ -95,64 +92,33 @@ public struct ClickRipple: Equatable, Sendable {
         return stage >= 2 ? base * OrbLook.forceClickBoost : base
     }
 
-    /// The button went down at `time` (seconds, any steady clock). `direction`
-    /// is the surface point under the pointer, nil off the ball; `onPin`
-    /// when it landed on a pin.
-    public mutating func pressed(at direction: SIMD3<Float>?, onPin: Bool, time: Double) {
+    /// The button went down. `direction` is the surface point under the
+    /// pointer, nil off the ball; `onPin` when it landed on a pin.
+    public mutating func pressed(at direction: SIMD3<Float>?, onPin: Bool) {
         press = nil
         guard let direction, !onPin else { return }
-        press = Press(direction: direction, startTime: time)
+        press = Press(direction: direction)
     }
 
-    /// The device reported `pressure` (0...1) at force-click `stage`. Returns
-    /// the extra to give the fluid if the ripple has already fired and the
-    /// press got harder.
-    public mutating func pressureChanged(_ pressure: Float, stage: Int) -> Impulse? {
-        guard var current = press else { return nil }
-        // Force Touch reports the pressure easing off on the way to release;
-        // only a firmer press counts.
+    /// The device reported `pressure` (0...1) at force-click `stage`. Only a
+    /// firmer press counts: Force Touch reports the pressure easing off on
+    /// the way to release.
+    public mutating func pressureChanged(_ pressure: Float, stage: Int) {
+        guard var current = press else { return }
         current.pressure = max(current.pressure ?? 0, pressure)
         current.stage = max(current.stage, stage)
         press = current
-        return topUp()
     }
 
-    /// The press moved far enough to become a drag: no ripple, if it hasn't
-    /// fired yet.
+    /// The press moved far enough to become a drag: no rock.
     public mutating func dragged() {
-        if press?.delivered == nil { press = nil }
+        press = nil
     }
 
-    /// Called every frame: fires once the press has been held for `clickCommitDelay`.
-    public mutating func tick(time: Double) -> Impulse? {
-        guard let current = press, current.delivered == nil,
-              time - current.startTime >= OrbLook.clickCommitDelay
-        else { return nil }
-        return fire()
-    }
-
-    /// The button came up: fires if it hasn't yet, and ends the press.
+    /// The button came up: the rock falls, if the press is still a click.
     public mutating func released() -> Impulse? {
         defer { press = nil }
-        guard press?.delivered == nil, press != nil else { return nil }
-        return fire()
-    }
-
-    private mutating func fire() -> Impulse? {
-        guard var current = press else { return nil }
-        let share = Self.share(pressure: current.pressure, stage: current.stage)
-        current.delivered = share
-        press = current
-        return Impulse(direction: current.direction, share: share)
-    }
-
-    /// After firing, the difference if the press is now harder than what went in.
-    private mutating func topUp() -> Impulse? {
-        guard var current = press, let delivered = current.delivered else { return nil }
-        let share = Self.share(pressure: current.pressure, stage: current.stage)
-        guard share > delivered + 0.01 else { return nil }
-        current.delivered = share
-        press = current
-        return Impulse(direction: current.direction, share: share - delivered)
+        guard let current = press else { return nil }
+        return Impulse(direction: current.direction, share: Self.share(pressure: current.pressure, stage: current.stage))
     }
 }

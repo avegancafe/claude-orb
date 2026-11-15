@@ -45,9 +45,9 @@ public enum OrbPins {
     /// stands at its pull.
     public static func spots(
         marks: [Mark], heights: [String: Float] = [:], spinTime: Double, viewSize: CGSize,
-        rotationSpeed: Float = OrbLook.rotationSpeed
+        rotationSpeed: Float = OrbLook.rotationSpeed, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
     ) -> [PinSpot] {
-        let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed)
+        let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed, rotation: rotation)
         let side = Double(min(viewSize.width, viewSize.height))
         let pointsPerUnit = side / 2 * Double(OrbGeometry.projectionScale)
         let headRadius = max(OrbLook.pinHitRadius, Double(OrbLook.pinHeadRadius) * pointsPerUnit * 1.5)
@@ -67,9 +67,10 @@ public enum OrbPins {
     /// the nearest one to the viewer when several overlap.
     public static func hit(
         _ point: CGPoint, marks: [Mark], heights: [String: Float] = [:], spinTime: Double, viewSize: CGSize,
-        rotationSpeed: Float = OrbLook.rotationSpeed
+        rotationSpeed: Float = OrbLook.rotationSpeed, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
     ) -> PinSpot? {
-        spots(marks: marks, heights: heights, spinTime: spinTime, viewSize: viewSize, rotationSpeed: rotationSpeed)
+        spots(marks: marks, heights: heights, spinTime: spinTime, viewSize: viewSize, rotationSpeed: rotationSpeed,
+              rotation: rotation)
             .first { spot in
             hypot(point.x - spot.centre.x, point.y - spot.centre.y) <= spot.hitRadius
         }
@@ -78,7 +79,8 @@ public enum OrbPins {
     /// The orb's own direction under `point` (view points, origin
     /// bottom-left), on the core sphere's near side; nil off the core.
     public static func surfaceDirection(
-        at point: CGPoint, spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
+        at point: CGPoint, spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed,
+        rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
     ) -> SIMD3<Float>? {
         let side = Double(min(viewSize.width, viewSize.height))
         let pointsPerUnit = side / 2 * Double(OrbGeometry.projectionScale)
@@ -87,7 +89,8 @@ public enum OrbPins {
         let r2 = x * x + y * y
         guard r2 < 1 else { return nil }
         let world = SIMD4<Float>(x, y, (1 - r2).squareRoot(), 0)
-        let object = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed).transpose * world
+        let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed, rotation: rotation)
+        let object = model.transpose * world
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 }

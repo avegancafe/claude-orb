@@ -116,60 +116,50 @@ struct ClickRippleTests {
         #expect(OrbLook.clickMouseShare > OrbLook.clickLightShare && OrbLook.clickMouseShare < 1)
     }
 
-    @Test func aMouseClickFiresOnceAMomentAfterThePress() {
+    @Test func aClickDropsItsRockOnRelease() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false, time: 10)
-        #expect(ripple.tick(time: 10 + OrbLook.clickCommitDelay / 2) == nil)
-        let fired = ripple.tick(time: 10 + OrbLook.clickCommitDelay)
-        #expect(fired == ClickRipple.Impulse(direction: Self.point, share: OrbLook.clickMouseShare))
-        #expect(ripple.tick(time: 11) == nil)
+        ripple.pressed(at: Self.point, onPin: false)
+        #expect(ripple.released() == ClickRipple.Impulse(direction: Self.point, share: OrbLook.clickMouseShare))
         #expect(ripple.released() == nil)
     }
 
-    @Test func aQuickClickFiresOnRelease() {
+    @Test func holdingStillStillDropsTheRockOnlyOnRelease() {
+        // A press held a whole second drops nothing until it's let go:
+        // until then it could still become a drag.
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false, time: 10)
-        #expect(ripple.released() != nil)
-        #expect(ripple.tick(time: 11) == nil)
+        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressureChanged(0.4, stage: 1)
+        #expect(ripple.released()?.share == ClickRipple.share(pressure: 0.4, stage: 1))
     }
 
-    @Test func aDragNeverRipples() {
+    @Test func aDragNeverDropsARock() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false, time: 10)
-        _ = ripple.pressureChanged(0.7, stage: 1)
+        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressureChanged(0.7, stage: 1)
         ripple.dragged()
-        #expect(ripple.tick(time: 11) == nil)
-        #expect(ripple.pressureChanged(1, stage: 2) == nil)
+        ripple.pressureChanged(1, stage: 2)
         #expect(ripple.released() == nil)
     }
 
     @Test func aPinClickNeverRipples() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: true, time: 10)
-        #expect(ripple.tick(time: 11) == nil)
+        ripple.pressed(at: Self.point, onPin: true)
         #expect(ripple.released() == nil)
     }
 
     @Test func aClickOffTheBallNeverRipples() {
         var ripple = ClickRipple()
-        ripple.pressed(at: nil, onPin: false, time: 10)
-        #expect(ripple.tick(time: 11) == nil)
+        ripple.pressed(at: nil, onPin: false)
         #expect(ripple.released() == nil)
     }
 
-    @Test func pressingHarderAfterItFiredAddsTheDifference() {
+    @Test func theRockIsAsBigAsTheFirmestThePressGot() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false, time: 10)
-        _ = ripple.pressureChanged(0.2, stage: 1)
-        let first = ripple.tick(time: 10.1)
-        #expect(first?.share == ClickRipple.share(pressure: 0.2, stage: 1))
-        // Easing off adds nothing...
-        #expect(ripple.pressureChanged(0.1, stage: 1) == nil)
-        // ...pressing harder adds the difference, and a force click more.
-        let harder = ripple.pressureChanged(0.8, stage: 1)
-        #expect(abs((harder?.share ?? 0) - (ClickRipple.share(pressure: 0.8, stage: 1) - first!.share)) < 1e-6)
-        let force = ripple.pressureChanged(0.8, stage: 2)
-        #expect((force?.share ?? 0) > 0)
-        #expect(ripple.released() == nil)
+        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressureChanged(0.8, stage: 1)
+        ripple.pressureChanged(0.8, stage: 2)
+        // Force Touch eases the pressure off on the way up: that doesn't count.
+        ripple.pressureChanged(0.1, stage: 1)
+        #expect(ripple.released()?.share == ClickRipple.share(pressure: 0.8, stage: 2))
     }
 }

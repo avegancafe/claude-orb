@@ -92,6 +92,9 @@ public final class OrbRenderer {
     public var marks: [Mark] = []
     /// The whole orb's trembling while a session waits.
     public private(set) var anticipation = Anticipation()
+    /// Where the user has turned the orb, on top of its automatic spin (view
+    /// space; see `OrbSpin`).
+    public var rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
 
     public convenience init(
         device: MTLDevice,
@@ -231,7 +234,7 @@ public final class OrbRenderer {
         towerHeights = heights
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
-            theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass))
+            theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation)
         uniforms.style.w = breathShare(marks: drawnMarks)
         // A body that wobbles on impact (Jelly) squashes before it spins:
         // the pins ride along.
@@ -248,7 +251,8 @@ public final class OrbRenderer {
         var markData = drawnMarks.flatMap {
             $0.shaderData(
                 height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID),
-                sway: $0.currentSway(at: wallTime ?? time, motion: theme.motion))
+                sway: $0.currentSway(at: wallTime ?? time, motion: theme.motion),
+                inertia: fluid.towerLag(at: $0.anchor))
         }
         if markData.isEmpty { markData = [.zero] }
         // A fresh buffer each frame: frames in flight still read theirs.
@@ -416,19 +420,26 @@ public final class OrbRenderer {
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 
-    /// The orb's spin and tilt at `spinTime`: object space to view space.
-    static func modelMatrix(spinTime: Double, rotationSpeed: Float = OrbLook.rotationSpeed) -> simd_float4x4 {
+    /// The orb's orientation: object space to view space. The automatic
+    /// spin and tilt at `spinTime`, then `rotation` (in view space: where the
+    /// user has dragged and flung it, `OrbSpin.rotation`). Everything that
+    /// needs to know which way the orb faces (the shader, pins, hit-testing,
+    /// where a rock lands) goes through here.
+    public static func modelMatrix(
+        spinTime: Double, rotationSpeed: Float = OrbLook.rotationSpeed,
+        rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+    ) -> simd_float4x4 {
         let spin = Float(spinTime.truncatingRemainder(dividingBy: 2 * .pi / Double(rotationSpeed)))
             * rotationSpeed
-        return rotationX(OrbLook.axisTilt) * rotationY(spin)
+        return simd_float4x4(rotation) * rotationX(OrbLook.axisTilt) * rotationY(spin)
     }
 
     static func uniforms(
         time: Double, aspect: Float, markCount: Int = 0,
         spinTime: Double? = nil, theme: OrbTheme = .default, styleTime: Double? = nil,
-        viewport: SIMD2<Float> = [1, 1]
+        viewport: SIMD2<Float> = [1, 1], rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
     ) -> OrbUniforms {
-        let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: theme.motion.rotationSpeed)
+        let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: theme.motion.rotationSpeed, rotation: rotation)
 
         // Orthographic: the farthest tower tip reaches `viewFill` of the view's
         // half-extent along its shorter side. Nearer points get smaller depth.
@@ -521,13 +532,18 @@ extension Mark {
     /// - anchor (xyz) and tower height (w);
     /// - tower tip direction (xyz): leaning with the bounce, in a direction
     ///   fixed per session; and valley mound height (w).
-    func shaderData(height: Float, speed: Float, sway: Float = 0) -> [SIMD4<Float>] {
+    /// `inertia` is how far a turn of the whole orb leaves the tip lagging
+    /// behind (object space, across the anchor; `OrbFluid.towerLag`).
+    func shaderData(height: Float, speed: Float, sway: Float = 0, inertia: SIMD3<Float> = .zero) -> [SIMD4<Float>] {
         let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
         let a = simd_normalize(simd_cross(anchor, helper))
         let b = simd_cross(anchor, a)
         let side = a * cos(phase) + b * sin(phase)
         let lean = max(-0.08, min(0.08, OrbLook.towerTipLean * speed + sway))
-        let tip = simd_normalize(anchor + side * lean)
+        var lag = inertia - simd_dot(inertia, anchor) * anchor
+        let lagLength = simd_length(lag)
+        if lagLength > OrbLook.towerLagMax { lag *= OrbLook.towerLagMax / lagLength }
+        let tip = simd_normalize(anchor + side * lean + lag)
         return [SIMD4<Float>(anchor, height), SIMD4<Float>(tip, valley)]
     }
 }

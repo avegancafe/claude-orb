@@ -159,6 +159,13 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         /// then wobbles back (a share of the radius per unit of the press's
         /// share); 0 for a body that doesn't.
         public var clickBodyWobble: Float = 0
+        /// Turning the orb by hand: how hard its angular acceleration sloshes
+        /// the fluid, how far towers' tips lag behind, and the lag spring's
+        /// frequency and damping (see `OrbLook.spinSlosh`, `towerLag*`).
+        public var slosh: Float = OrbLook.spinSlosh
+        public var towerLag: Float = OrbLook.towerLagGain
+        public var towerLagFrequency: Float = OrbLook.towerLagFrequency
+        public var towerLagDamping: Float = OrbLook.towerLagDamping
     }
 
     /// Stable name, kept in the settings.
@@ -308,7 +315,11 @@ extension OrbTheme.Motion {
         waveDamping: OrbLook.jellyWaveDamping, waveStiffness: OrbLook.jellyWaveStiffness,
         // Gummy and slow to settle: a light touch goes a long way.
         raindropInterval: 5, raindropStrength: OrbLook.raindropStrength * 0.7,
-        clickStrength: OrbLook.clickStrength * 0.75, clickBodyWobble: OrbLook.jellyClickWobble)
+        clickStrength: OrbLook.clickStrength * 0.75, clickBodyWobble: OrbLook.jellyClickWobble,
+        // Turned by hand its towers lag and wobble on a soft, bouncy spring;
+        // its loose fluid sloshes long enough at the standard push.
+        slosh: OrbLook.spinSlosh, towerLag: OrbLook.towerLagGain * 1.5,
+        towerLagFrequency: 3.5, towerLagDamping: 0.12)
 
     /// Underwater: heavy fluid drag, so towers (spines) move slowly and barely
     /// overshoot, sway in a slow current out of step, and ripples are slow
@@ -321,7 +332,10 @@ extension OrbTheme.Motion {
         // Underwater, the "rain" is the odd drifting bump: rarer, and muffled
         // by the heavy fluid, so it pushes harder to show at all.
         raindropInterval: 7, raindropStrength: OrbLook.raindropStrength * 1.4,
-        clickStrength: OrbLook.clickStrength * 1.3, clickPulseGap: OrbLook.urchinClickPulseGap)
+        clickStrength: OrbLook.clickStrength * 1.3, clickPulseGap: OrbLook.urchinClickPulseGap,
+        // Heavy and slow underwater: a turn barely stirs it, and spines drag back.
+        slosh: OrbLook.spinSlosh * 0.5, towerLag: OrbLook.towerLagGain * 0.6,
+        towerLagFrequency: 2, towerLagDamping: 0.9)
 }
 
 extension OrbTheme: CustomStringConvertible {
