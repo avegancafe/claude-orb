@@ -1,0 +1,195 @@
+import Foundation
+
+/// Builds sessions from events: applies them in order and keeps each session's
+/// anchor, live state, questions and work.
+///
+/// Applying the same events twice gives the same result: events are deduped by
+/// (time, name, session id), so a replayed event file changes nothing.
+public struct SessionStore: Equatable, Sendable {
+    // PROVISIONAL: "How do sessions shape the terrain?"
+    // Every rule below (what counts as a question, what counts as work, how
+    // long a silent working session lasts) is a placeholder until that
+    // decision is settled.
+
+    /// A working session with no events for this long goes done. Esc fires no
+    /// Stop, so without this an interrupted session would work forever.
+    public static let workingTimeout: TimeInterval = 120
+    /// Work credited per UserPromptSubmit.
+    public static let workPerPrompt: TimeInterval = 1
+    /// Work credited per finished tool call that has no `duration_ms`.
+    public static let workPerToolWithoutDuration: TimeInterval = 1
+
+    public private(set) var sessions: [String: OrbSession] = [:]
+    private var seen: Set<EventKey> = []
+
+    public init() {}
+
+    private struct EventKey: Hashable, Sendable {
+        var time: UInt64
+        var name: String
+        var sessionID: String
+    }
+
+
+    /// Applies events in order and returns the live-state changes they caused.
+    @discardableResult
+    public mutating func apply(_ events: [OrbEvent]) -> [LiveStateChange] {
+        events.flatMap { apply($0) }
+    }
+
+    /// Ends working sessions that have been silent for `workingTimeout`.
+    @discardableResult
+    public mutating func tick(now: Date) -> [LiveStateChange] {
+        var changes: [LiveStateChange] = []
+        for id in sessions.keys.sorted() {
+            if let change = expire(id, at: now) { changes.append(change) }
+        }
+        return changes
+    }
+
+    // MARK: - Rules
+
+    /// Applies one event and returns the live-state changes it caused.
+    @discardableResult
+    public mutating func apply(_ event: OrbEvent) -> [LiveStateChange] {
+        guard seen.insert(EventKey(time: event.time, name: event.name, sessionID: event.sessionID)).inserted
+        else { return [] }
+
+        let time = event.date
+        var changes: [LiveStateChange] = []
+
+        if sessions[event.sessionID] == nil {
+            // Created on the first event seen, not only on SessionStart, which
+            // is missed when the plugin is enabled mid-session.
+            let anchor = Anchor.pick(for: event.sessionID, avoiding: sessions.values.map(\.anchor))
+            sessions[event.sessionID] = OrbSession(
+                id: event.sessionID, anchor: anchor, at: time, parentPID: event.parentPID, cwd: event.cwd)
+            changes.append(LiveStateChange(sessionID: event.sessionID, from: nil, to: .done, at: time))
+        } else if let change = expire(event.sessionID, at: time) {
+            // Replay: the silence before this event already ended the work.
+            changes.append(change)
+        }
+
+        var session = sessions[event.sessionID]!
+        let before = session.liveState
+        session.lastEventAt = max(session.lastEventAt, time)
+        if event.parentPID != 0 { session.parentPID = event.parentPID }
+        if let cwd = event.cwd { session.cwd = cwd }
+        session.workSeconds += Self.work(of: event)
+
+        // PROVISIONAL: "How do sessions shape the terrain?"
+        // Subagent events count as work and can wake a session that went
+        // still while its subagent ran a long tool, but they never start or
+        // end a wait: a subagent's tool call can't answer its parent's question.
+        if event.agentID == nil {
+            Self.updateLiveState(&session, for: event, at: time)
+        } else if event.kind == .work, session.liveState == .done, session.endedAt == nil {
+            session.liveState = .working
+        }
+
+        sessions[event.sessionID] = session
+        if session.liveState != before {
+            changes.append(LiveStateChange(sessionID: event.sessionID, from: before, to: session.liveState, at: time))
+        }
+        return changes
+    }
+
+    // PROVISIONAL: "How do sessions shape the terrain?"
+    private static func updateLiveState(_ session: inout OrbSession, for event: OrbEvent, at time: Date) {
+        switch event.kind {
+        case .question:
+            guard session.endedAt == nil else { return }
+            // One wait is one question: the Notification that follows a
+            // PermissionRequest about six seconds later, or a PermissionRequest
+            // for an AskUserQuestion, doesn't raise a second peak.
+            guard session.liveState != .waiting else { return }
+            session.liveState = .waiting
+            session.waitingSince = time
+            session.questionCount += 1
+            session.questionTimes.append(time)
+            if let question = event.questions.first { session.lastQuestion = question }
+
+        case .work:
+            session.waitingSince = nil
+            // After SessionEnd only a resume brings a session back.
+            if session.endedAt == nil { session.liveState = .working }
+
+        case .stop:
+            session.waitingSince = nil
+            session.liveState = .done
+
+        case .end:
+            session.waitingSince = nil
+            session.liveState = .done
+            session.endedAt = time
+
+        case .resume:
+            // `--resume` keeps the session id, so it reopens the same session.
+            session.endedAt = nil
+
+        case .other:
+            // e.g. Notification idle_prompt about 60 s after every Stop, or a
+            // SubagentStop: neither means the session started working again.
+            break
+        }
+    }
+
+    /// Seconds of work this event adds to its session's valley.
+    // PROVISIONAL: "How do sessions shape the terrain?"
+    private static func work(of event: OrbEvent) -> TimeInterval {
+        switch event.name {
+        case "UserPromptSubmit":
+            return workPerPrompt
+        case "PostToolUse", "PostToolUseFailure":
+            // Answering a question isn't the session's work; its duration is
+            // the user's thinking time.
+            guard event.detail != "AskUserQuestion" else { return 0 }
+            if let ms = event.durationMS { return TimeInterval(ms) / 1000 }
+            return workPerToolWithoutDuration
+        default:
+            // PreToolUse is the same call as its PostToolUse; counted there.
+            return 0
+        }
+    }
+
+    private mutating func expire(_ id: String, at now: Date) -> LiveStateChange? {
+        guard var session = sessions[id], session.liveState == .working,
+              now.timeIntervalSince(session.lastEventAt) >= Self.workingTimeout
+        else { return nil }
+        let at = session.lastEventAt.addingTimeInterval(Self.workingTimeout)
+        session.liveState = .done
+        sessions[id] = session
+        return LiveStateChange(sessionID: id, from: .working, to: .done, at: at)
+    }
+}
+
+extension OrbEvent {
+    /// When orb-hook recorded the event.
+    var date: Date { Date(timeIntervalSince1970: TimeInterval(time) / 1_000_000_000) }
+
+    enum Kind {
+        case question, work, stop, end, resume, other
+    }
+
+    // PROVISIONAL: "How do sessions shape the terrain?"
+    var kind: Kind {
+        switch name {
+        case "PreToolUse":
+            return detail == "AskUserQuestion" ? .question : .work
+        case "PermissionRequest":
+            return .question
+        case "Notification":
+            return detail == "permission_prompt" ? .question : .other
+        case "UserPromptSubmit", "PostToolUse", "PostToolUseFailure":
+            return .work
+        case "Stop", "StopFailure":
+            return .stop
+        case "SessionEnd":
+            return .end
+        case "SessionStart":
+            return detail == "resume" ? .resume : .other
+        default:
+            return .other
+        }
+    }
+}
