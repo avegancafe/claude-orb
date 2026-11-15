@@ -54,20 +54,21 @@ struct OrbShapeTests {
             let bend = acos(min(simd_dot(body, tip), 1))
             #expect(bend <= narrowestTip / 2, "tip bends \(bend) rad")
             #expect(state.body.w >= 0)
-            #expect(state.body.w <= (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikePulse) + 1e-4)
+            #expect(state.body.w <= (1 + OrbLook.spikeHeightVariation) * (1 + OrbLook.spikeBounceLimit) + 1e-4)
         }
     }
 
-    @Test func shapeDataFitsInSetVertexBytes() {
-        let data = OrbRenderer.shapeData(
-            spikes: SpikeBase.make(count: OrbLook.spikeCount),
-            waveSources: WaveSource.make(count: OrbLook.maxWaveSources), time: 0)
-        #expect(data.count == OrbLook.spikeCount * 2 + OrbLook.maxWaveSources)
-        #expect(data.count * MemoryLayout<SIMD4<Float>>.stride < 4096)
+    @Test(arguments: [0.0, 17.0, 3600.0])
+    func shapeDataFitsInSetVertexBytes(time: Double) {
+        let shape = OrbRenderer.shapeData(spikes: SpikeBase.make(count: OrbLook.spikeCount), time: time)
+        #expect(shape.data.count == OrbLook.spikeCount * 2 + shape.dropCount * 2)
+        #expect(shape.dropCount <= Drop.maxAlive)
+        let worst = (OrbLook.spikeCount * 2 + Drop.maxAlive * 2) * MemoryLayout<SIMD4<Float>>.stride
+        #expect(worst < 4096)
     }
 
     @Test func wavePhaseStaysInRangeAndNeverJumps() {
-        let speed = OrbLook.waveSpeed, length = OrbLook.waveLength
+        let speed = OrbLook.flankRingSpeed, length = OrbLook.flankRingLength
         // A week in: still in 0..<2π, and one frame later it has moved a frame's worth.
         let week = 7 * 86_400.0
         let a = OrbRenderer.wavePhase(time: week, speed: speed, length: length)

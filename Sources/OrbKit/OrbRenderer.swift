@@ -10,7 +10,7 @@ struct OrbUniforms {
     var warble: SIMD4<Float>
     var warbleDetail: SIMD4<Float>
     var flow: SIMD4<Float>
-    var wave: SIMD4<Float>
+    var drop: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -31,7 +31,6 @@ public final class OrbRenderer {
     private let indexBuffer: MTLBuffer
     private let indexCount: Int
     private let spikeBases: [SpikeBase]
-    private let waveSources: [WaveSource]
 
     public init(
         device: MTLDevice,
@@ -73,7 +72,6 @@ public final class OrbRenderer {
         indexCount = mesh.indices.count
 
         spikeBases = SpikeBase.make(count: OrbLook.spikeCount)
-        waveSources = WaveSource.make(count: min(OrbLook.waveSourceCount, OrbLook.maxWaveSources))
     }
 
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
@@ -84,12 +82,13 @@ public final class OrbRenderer {
     public func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float) {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "Orb"
-        var uniforms = Self.uniforms(
-            time: time, aspect: aspect, spikeCount: spikeBases.count, waveSourceCount: waveSources.count)
         // Per-frame shape data: two entries per spike (body, then tip), then
-        // one per wave source. Small enough for setVertexBytes (under 4 KB),
-        // so no buffer juggling.
-        var spikes = Self.shapeData(spikes: spikeBases, waveSources: waveSources, time: time)
+        // two per drop. Small enough for setVertexBytes (under 4 KB), so no
+        // buffer juggling.
+        let shape = Self.shapeData(spikes: spikeBases, time: time)
+        var spikes = shape.data
+        var uniforms = Self.uniforms(
+            time: time, aspect: aspect, spikeCount: spikeBases.count, dropCount: shape.dropCount)
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
@@ -106,20 +105,27 @@ public final class OrbRenderer {
         encoder.endEncoding()
     }
 
-    /// The per-frame shape data the vertex shader reads from buffer 2.
-    static func shapeData(spikes: [SpikeBase], waveSources: [WaveSource], time: Double) -> [SIMD4<Float>] {
+    /// The per-frame shape data the vertex shader reads from buffer 2, and how
+    /// many drops it holds.
+    static func shapeData(spikes: [SpikeBase], time: Double) -> (data: [SIMD4<Float>], dropCount: Int) {
+        // Drops recent enough that a ring of theirs may have kicked a spike
+        // that is still bouncing.
+        let longestRingDown = spikes.map(\.spring.ringDownTime).max() ?? 0
+        let recentDrops = Drop.landed(from: time - OrbLook.dropLifetime - longestRingDown, to: time)
+        let aliveDrops = Drop.alive(at: time)
+
         var data: [SIMD4<Float>] = []
-        data.reserveCapacity(spikes.count * 2 + waveSources.count)
+        data.reserveCapacity(spikes.count * 2 + aliveDrops.count * 2)
         for spike in spikes {
-            let state = spike.state(at: time)
+            let state = spike.state(at: time, drops: recentDrops)
             data.append(state.body)
             data.append(state.tip)
         }
-        for source in waveSources { data.append(source.state(at: time)) }
-        return data.isEmpty ? [.zero] : data
+        for drop in aliveDrops { data += drop.shaderData(at: time) }
+        return (data.isEmpty ? [.zero] : data, aliveDrops.count)
     }
 
-    static func uniforms(time: Double, aspect: Float, spikeCount: Int, waveSourceCount: Int) -> OrbUniforms {
+    static func uniforms(time: Double, aspect: Float, spikeCount: Int, dropCount: Int) -> OrbUniforms {
         let spin = Float(time.truncatingRemainder(dividingBy: 2 * .pi / Double(OrbLook.rotationSpeed)))
             * OrbLook.rotationSpeed
         let model = rotationX(OrbLook.axisTilt) * rotationY(spin)
@@ -160,11 +166,8 @@ public final class OrbRenderer {
                 Float(OrbLook.warbleOctaves), OrbLook.warbleLacunarity, OrbLook.warbleGain,
                 OrbLook.warbleOctaveSpeedup,
             ],
-            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(waveSourceCount), OrbLook.flankRingReach],
-            wave: [
-                OrbLook.waveAmplitude, 2 * .pi / OrbLook.waveLength,
-                wavePhase(time: time, speed: OrbLook.waveSpeed, length: OrbLook.waveLength), 0,
-            ],
+            flow: [OrbLook.warbleWarp, OrbLook.flankWarp, Float(dropCount), OrbLook.flankRingReach],
+            drop: [2 * .pi / OrbLook.dropWavelength, 0, 0, 0],
             material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, Float(spikeCount)],
             color: SIMD4<Float>(OrbLook.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0)
@@ -182,24 +185,26 @@ public final class OrbRenderer {
 
 // MARK: - Spike motion
 
-/// One spike's resting direction, its fixed size and lean, and the fixed
-/// random phases that make it swell, sway and wobble on its own rhythm, so the
-/// orb moves like liquid rather than pulsing in lockstep.
+/// One spike's resting direction, its fixed size and lean, its spring, and
+/// the fixed random phases that make it sway and wobble on its own rhythm, so
+/// the orb moves like liquid rather than pulsing in lockstep.
 struct SpikeBase {
     var direction: SIMD3<Float>
     /// Two tangent axes to sway along.
     var tangentA: SIMD3<Float>
     var tangentB: SIMD3<Float>
+    /// Phases and rates for sway (x, y), width breathing (z) and tip wobble (w).
     var phases: SIMD4<Float>
     var rates: SIMD4<Float>
-    /// Phases and rates for width breathing (x) and tip wobble (y, z).
-    var tipPhases: SIMD4<Float>
-    var tipRates: SIMD4<Float>
     /// Fixed multipliers on the average height and width.
     var heightScale: Float
     var widthScale: Float
     /// Fixed tangent offset of the tip from the body's axis, in radians.
     var lean: SIMD3<Float>
+    /// The magnet's pull: how this spike bounces when kicked.
+    var spring: Spring
+    /// When this spike gets kicked on its own.
+    var kicks: KickSchedule
 
     static func make(count: Int) -> [SpikeBase] {
         var rng = SplitMix64(seed: 0x0_11_C1D)
@@ -213,71 +218,56 @@ struct SpikeBase {
             let phases = signed4() * .pi
             // Rates between 0.6x and 1.4x, so no two spikes stay in step.
             let rates = signed4() * 0.4 + 1
-            let tipPhases = signed4() * .pi
-            let tipRates = signed4() * 0.4 + 1
             let heightScale = 1 + OrbLook.spikeHeightVariation * rng.nextSigned()
             let widthScale = 1 + OrbLook.spikeWidthVariation * rng.nextSigned()
             let leanAngle = rng.nextSigned() * .pi
             let lean = (a * cos(leanAngle) + b * sin(leanAngle)) * OrbLook.spikeTipLean
+            let spring = Spring(
+                frequency: Double(OrbLook.spikeBounceFrequency * (1 + OrbLook.spikeBounceFrequencySpread * rng.nextSigned())),
+                damping: Double(OrbLook.spikeBounceDamping * (1 + OrbLook.spikeBounceDampingSpread * rng.nextSigned())))
+            let kicks = KickSchedule(
+                interval: OrbLook.spikeKickInterval * Double(1 + 0.3 * rng.nextSigned()),
+                irregularity: OrbLook.spikeKickIrregularity,
+                strength: Double(OrbLook.spikeKickStrength),
+                seed: rng.next())
             return SpikeBase(
                 direction: d, tangentA: a, tangentB: b, phases: phases, rates: rates,
-                tipPhases: tipPhases, tipRates: tipRates,
-                heightScale: heightScale, widthScale: widthScale, lean: lean)
+                heightScale: heightScale, widthScale: widthScale, lean: lean, spring: spring, kicks: kicks)
         }
+    }
+
+    /// The kicks still ringing at `time`: its own, plus one each time a drop's
+    /// ring has passed under it.
+    func recentKicks(at time: Double, drops: [Drop]) -> [Kick] {
+        let since = time - spring.ringDownTime
+        var all = kicks.kicks(from: since, to: time)
+        for drop in drops {
+            let distance = Double(acos(min(max(simd_dot(direction, drop.centre), -1), 1)))
+            let reachedAfter = distance / Double(OrbLook.dropSpeed)
+            let reached = drop.time + reachedAfter
+            guard reached >= since, reached <= time else { continue }
+            let ring = Drop.amplitude(age: reachedAfter) / Double(OrbLook.dropAmplitude)
+            if ring > 0 { all.append(Kick(time: reached, strength: Double(OrbLook.spikeRingKickStrength) * ring)) }
+        }
+        return all
     }
 
     /// At `time`: the body's direction (xyz) and height multiplier (w), and the
     /// tip's direction (xyz) and the spike's width multiplier (w).
-    func state(at time: Double) -> (body: SIMD4<Float>, tip: SIMD4<Float>) {
+    func state(at time: Double, drops: [Drop] = []) -> (body: SIMD4<Float>, tip: SIMD4<Float>) {
         // Wrap time so the sines keep full float precision on long runs.
         let t = Float(time.truncatingRemainder(dividingBy: 10_000)) * OrbLook.spikeMotionSpeed
         let x = rates * t + phases
-        let swell = 1 + OrbLook.spikePulse * 0.5 * (sin(x.x) + sin(x.y * 1.7))
-        let sway = (tangentA * sin(x.z) + tangentB * sin(x.w * 1.3)) * OrbLook.spikeSway
+        let sway = (tangentA * sin(x.x) + tangentB * sin(x.y * 1.3)) * OrbLook.spikeSway
         let bodyDirection = simd_normalize(direction + sway)
 
-        let y = tipRates * t + tipPhases
-        let width = widthScale * (1 + OrbLook.spikeWidthBreath * sin(y.x))
-        let wobble = (tangentA * sin(y.y * 1.1) + tangentB * sin(y.z * 0.8)) * OrbLook.spikeTipWobble
+        let width = widthScale * (1 + OrbLook.spikeWidthBreath * sin(x.z))
+        let wobble = (tangentA * sin(x.w * 1.1) + tangentB * sin(x.w * 0.8 + 1.9)) * OrbLook.spikeTipWobble
         let tipDirection = simd_normalize(bodyDirection + lean + wobble)
 
-        return (SIMD4<Float>(bodyDirection, heightScale * max(swell, 0)), SIMD4<Float>(tipDirection, width))
-    }
-}
-
-// MARK: - Travelling waves
-
-/// A point the travelling waves spread from. It wanders slowly around its own
-/// fixed axis, so the rings never settle into a pattern.
-struct WaveSource {
-    var direction: SIMD3<Float>
-    var axis: SIMD3<Float>
-    /// How fast this source wanders, as a multiple of `waveSourceDrift`.
-    var rate: Float
-    /// Fixed offset added to the wave phase, so sources don't crest together.
-    var phase: Float
-
-    static func make(count: Int) -> [WaveSource] {
-        var rng = SplitMix64(seed: 0x0_0A_7E5)
-        func unit() -> SIMD3<Float> {
-            simd_normalize(SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), rng.nextSigned()) + [0, 0, 1e-3])
-        }
-        return (0..<count).map { _ in
-            let direction = unit(), axis = unit()
-            // Rates between 0.6x and 1.4x.
-            let rate = 1 + 0.4 * rng.nextSigned()
-            return WaveSource(direction: direction, axis: axis, rate: rate, phase: rng.nextSigned() * .pi)
-        }
-    }
-
-    /// Direction (xyz) and phase offset (w) at `time`.
-    func state(at time: Double) -> SIMD4<Float> {
-        let turns = time * Double(OrbLook.waveSourceDrift * rate) / (2 * .pi)
-        let angle = Float((turns - turns.rounded(.down)) * 2 * .pi)
-        // Rodrigues' rotation of `direction` around `axis`.
-        let k = axis, v = direction
-        let rotated = v * cos(angle) + simd_cross(k, v) * sin(angle) + k * simd_dot(k, v) * (1 - cos(angle))
-        return SIMD4<Float>(simd_normalize(rotated), phase)
+        let bounce = Float(spring.displacement(
+            at: time, kicks: recentKicks(at: time, drops: drops), limit: Double(OrbLook.spikeBounceLimit)))
+        return (SIMD4<Float>(bodyDirection, heightScale * (1 + bounce)), SIMD4<Float>(tipDirection, width))
     }
 }
 
