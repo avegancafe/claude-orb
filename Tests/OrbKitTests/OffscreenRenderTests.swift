@@ -248,7 +248,9 @@ struct OffscreenRenderTests {
         #expect(bytes[3] == 0, "corner should be transparent")
         let centre = ((size / 2) * size + size / 2) * 4
         #expect(bytes[centre + 3] == 255, "centre should be opaque")
-        #expect(bytes[centre + 2] > bytes[centre], "centre should be orange (r > b)")
+        let p = Pixel(r: bytes[centre + 2], g: bytes[centre + 1], b: bytes[centre], a: bytes[centre + 3])
+        #expect(Self.hueDistance(Self.hue(p), Self.hue(Self.pixel(theme.color))) <= 20,
+                "centre should be \(theme.name)'s colour, got \(p)")
     }
 
     @Test(arguments: OrbTheme.all)
@@ -332,7 +334,7 @@ struct OffscreenRenderTests {
     }
 
     @Test(arguments: OrbTheme.all, [0.0, 7.3])
-    func cornersAreTransparentAndCentreIsOpaqueOrange(theme: OrbTheme, time: Double) throws {
+    func cornersAreTransparentAndCentreIsTheThemesColour(theme: OrbTheme, time: Double) throws {
         let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
         let last = size - 1
 
@@ -342,9 +344,20 @@ struct OffscreenRenderTests {
 
         let centre = pixel(size / 2, size / 2)
         #expect(centre.a == 255, "centre should be opaque, got alpha \(centre.a)")
-        #expect(centre.r > centre.g && centre.g > centre.b, "\(theme.name) centre should be orange, got \(centre)")
-        let h = Self.hue(centre)
-        #expect((15...45).contains(h), "centre hue \(h)° should be orange")
+        let h = Self.hue(centre), want = Self.hue(Self.pixel(theme.color))
+        #expect(Self.hueDistance(h, want) <= 15, "\(theme.name) centre hue \(h)° should be its colour's \(want)°")
+    }
+
+    /// A theme colour (0...1) as an opaque 8-bit pixel.
+    static func pixel(_ c: SIMD3<Float>) -> Pixel {
+        let b = (c * Float(255)).rounded(.toNearestOrEven)
+        return Pixel(r: UInt8(b.x), g: UInt8(b.y), b: UInt8(b.z), a: 255)
+    }
+
+    /// The angle between two hues, 0...180.
+    static func hueDistance(_ a: Double, _ b: Double) -> Double {
+        let d = abs(a - b).truncatingRemainder(dividingBy: 360)
+        return min(d, 360 - d)
     }
 
     /// Spread over the hour before the warble's clock wraps, so rare
