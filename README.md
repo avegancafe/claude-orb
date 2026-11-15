@@ -1,8 +1,8 @@
 # Claude Orb
 
-A borderless macOS app: a rotating, semi-matte orange spiky ball whose surface grows peaks and valleys as Claude Code sessions ask questions and do work.
+A borderless macOS app: a rotating ball of orange fluid. Each ongoing Claude Code session pulls a tower up out of it, as if a magnet were above, and every change sends waves across the surface.
 
-Early days, but the first version works end to end. A ferrofluid-like orange ball rotates and warbles in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each session claims an anchor, raises a bouncing peak for every question, digs a valley as it works, and its marks erode over time. A waiting session gets a small red pin; click the pin to open its peek. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
+Early days, but the first version works end to end. A ferrofluid-like orange ball rotates in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each ongoing session claims an anchor where its magnet pulls up a tower, growing with the work done and yanked by every question. When the session goes done the tower snaps back and leaves a valley that erodes over time. Nothing moves the fluid on its own: the waves come from these events, then settle. A waiting session gets a small red pin; click the pin to open its peek. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
 
 ## Build and run
 

@@ -18,6 +18,8 @@ public struct SessionStore: Equatable, Sendable {
     public static let workPerPrompt: TimeInterval = 1
     /// Work credited per finished tool call that has no `duration_ms`.
     public static let workPerToolWithoutDuration: TimeInterval = 1
+    /// How many recent work event times a session keeps, for its tower's pull.
+    public static let workTimesKept = 8
 
     public private(set) var sessions: [String: OrbSession] = [:]
     private var seen: Set<EventKey> = []
@@ -85,7 +87,12 @@ public struct SessionStore: Equatable, Sendable {
         session.lastEventNanos = max(session.lastEventNanos, event.time)
         if event.parentPID != 0 { session.parentPID = event.parentPID }
         if let cwd = event.cwd { session.cwd = cwd }
-        session.workSeconds += Self.work(of: event)
+        let work = Self.work(of: event)
+        session.workSeconds += work
+        if work > 0 {
+            session.workTimes.append(time)
+            if session.workTimes.count > Self.workTimesKept { session.workTimes.removeFirst() }
+        }
 
         // PROVISIONAL: "How do sessions shape the terrain?"
         // Subagent events count as work and can wake a session that went

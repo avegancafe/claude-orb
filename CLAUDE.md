@@ -1,10 +1,10 @@
 # Claude Orb
 
-A macOS app (still in planning) with a borderless, transparent window. Inside it a semi-matte orange spiky ball rotates and warbles. Its surface shows Claude Code agent sessions: each session claims an **anchor**, raises a **peak** for every question it asks you, and digs a **valley** as it works. Old marks slowly **erode**.
+A macOS app (still in planning) with a borderless, transparent window. Inside it a ball of semi-matte orange fluid rotates. Its surface shows Claude Code agent sessions: each ongoing session claims an **anchor**, where its **magnet** pulls up a **tower** that grows with the work done and bounces at every question. When the session goes done, the tower **snaps back** and leaves a **valley**, which slowly **erodes**. Every change sends **warble** (waves) across the fluid; nothing moves it on its own.
 
 ## Where things stand
 
-The repo is in the **wayfinding** phase: decisions get settled before anything is built. Building runs alongside it: the epics "Orb walking skeleton" and "Orb v1: sessions on the surface" are done, so sessions show as anchors, peaks, valleys, erosion, pins and the peek. Choices the open design tickets will settle are marked `// PROVISIONAL: "<ticket title>"` in code. The plan lives in beads:
+The repo is in the **wayfinding** phase: decisions get settled before anything is built. Building runs alongside it: the epics "Orb walking skeleton" and "Orb v1: sessions on the surface" are done, so sessions show as anchors, towers, valleys, erosion, pins and the peek. Choices the open design tickets will settle are marked `// PROVISIONAL: "<ticket title>"` in code. The plan lives in beads:
 
 - **The map** is the epic labelled `wayfinder:map` (`bd list -l wayfinder:map`). Its body holds the destination, standing notes, decisions so far, the fog (Not yet specified) and what's out of scope. Read it first in any session.
 - **Decision tickets** are the map's children, each labelled `wayfinder:<research|prototype|grilling|task>`. `bd ready` lists the frontier.
@@ -12,7 +12,7 @@ The repo is in the **wayfinding** phase: decisions get settled before anything i
 
 ## Docs
 
-- [GLOSSARY.md](GLOSSARY.md): the domain terms (session, anchor, peak, valley, pin, erosion). Use these terms exactly in tickets, code and docs. When you settle a new term, add it there.
+- [GLOSSARY.md](GLOSSARY.md): the domain terms (session, anchor, magnet, tower, snap-back, valley, warble, pin, erosion). Use these terms exactly in tickets, code and docs. When you settle a new term, add it there.
 - `docs/adr/`: architecture decisions that are hard to reverse. Create it when the first ADR is needed.
 
 ## Conventions
@@ -37,7 +37,8 @@ scripts/bundle.sh; and open .build/ClaudeOrb.app   # or as a detached menu bar a
 
 - **Tests use swift-testing, run through `scripts/test.sh`.** With only the Command Line Tools installed, `Testing.framework` sits outside SwiftPM's search paths, and a bare `swift test` fails with "no such module 'Testing'". The script adds the path. It also passes `-disable-cross-import-overlays`, because the CLT ship swift-testing's `_Testing_Foundation` overlay without its module; without that flag, `import Foundation` next to `import Testing` fails to compile.
 - **Shaders are compiled at runtime.** The CLT have no `metal` compiler, so the MSL lives in a Swift raw string (`Sources/OrbKit/OrbShaderSource.swift`) and is built with `makeLibrary(source:options:)`.
-- **Rendering per frame:** the `orb_surface` compute kernel displaces the icosphere once (position, normal, and for Cel a smoothed normal without the fine warble and flank rings), and every draw reads that buffer. Cel's ink is inverted hulls; on Apple GPUs (`OrbRenderer.readsFramebuffer`) they read the solids' depth from a tile-memory colour attachment, so the outer outline stays on the silhouette and interior lines only ink edges standing in front by `interiorLineThreshold`. Other GPUs fall back to one hull that also inks folds.
+- **The fluid is simulated** (`Sources/OrbKit/OrbFluid.swift`, CPU): a damped wave equation (`h_tt = c²∇²h − γ·h_t − k·h + forcing`) on a 10k-point icosphere, stepped at a fixed 60 Hz, plus one spring per tower chasing its magnet's pull (`Mark.target(at:)`: base pull from work, flutter, work bumps; questions yank it). A moving tower pushes the fluid round its foot, which is what makes waves. It keeps state between frames: the same time is a no-op, going back or a gap over `waveMaxCatchUp` restarts at rest, and towers there at the start stand still while ones that appear later rise. The theme sets c, γ, k and the spring (`OrbTheme.Motion`); on Cel it is advanced on twos.
+- **Rendering per frame:** the `orb_radius` kernel displaces the 41k-point render mesh (towers and valleys analytically, waves from the fluid interpolated onto it, the hover ripple), `orb_normals` takes each point's normal from the triangles round it, and every draw reads that buffer. Cel's ink is inverted hulls; on Apple GPUs (`OrbRenderer.readsFramebuffer`) they read the solids' depth from a tile-memory colour attachment, so the outer outline stays on the silhouette and interior lines only ink edges standing in front by `interiorLineThreshold`. Other GPUs fall back to one hull that also inks folds.
 - **Layout:** `Sources/OrbKit` holds everything testable (renderer, look constants, placement maths); `Sources/ClaudeOrb` is the thin AppKit shell (panel, menu bar item, drag, click-through). The offscreen-render test drives the real renderer, so it also proves the shader compiles.
 - **Look values are placeholders**, all in `Sources/OrbKit/OrbLook.swift`. "How does the orb look and move?" tunes them.
 - **Themes** (`Sources/OrbKit/OrbTheme.swift`) bundle a body colour, a shading model, motion and physics, and whether the clock steps "on twos". Ferrofluid (the default) and Cel exist; the menu bar's Theme submenu picks one, kept in UserDefaults (`orb.theme`). A new theme is a new `static let` in `OrbTheme.all`, built from values in `OrbLook`; a new shading model also needs a `Shading` case and a branch in the shader's `shade`. `OrbSnapshot --theme cel` renders one.

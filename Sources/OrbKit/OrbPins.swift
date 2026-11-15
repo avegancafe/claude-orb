@@ -13,9 +13,9 @@ public struct PinSpot: Equatable, Sendable {
     public var depth: Float
 }
 
-/// Pins: a small red marker at each waiting session's anchor. A pin rides
-/// the orb's rotation but never warbles or ripples: it stands on the anchor's
-/// undisplaced point, raised by the peak's height.
+/// Pins: a small red marker at the tip of each waiting session's tower. A
+/// pin rides the orb's rotation but never moves with the waves: it stands on
+/// the anchor's undisplaced point, raised by its tower and valley.
 public enum OrbPins {
     /// The marks that get a pin: the waiting ones.
     static func pinned(_ marks: [Mark]) -> [Mark] {
@@ -23,29 +23,36 @@ public enum OrbPins {
     }
 
     /// Where a pin's stem starts, along its anchor, in object units.
-    static func base(of mark: Mark) -> Float { 1 + mark.peakHeight }
+    /// `height` is its tower's, as drawn.
+    static func base(of mark: Mark, height: Float) -> Float { 1 + max(height, 0) + mark.valley }
 
     /// The pin head's centre in object space.
-    static func head(of mark: Mark) -> SIMD3<Float> {
-        simd_normalize(mark.anchor) * (base(of: mark) + OrbLook.pinStemLength)
+    static func head(of mark: Mark, height: Float) -> SIMD3<Float> {
+        simd_normalize(mark.anchor) * (base(of: mark, height: height) + OrbLook.pinStemLength)
     }
 
     /// Per-instance data for the pin shader: anchor (xyz) and stem base (w).
-    static func instanceData(_ marks: [Mark]) -> [SIMD4<Float>] {
-        pinned(marks).map { SIMD4<Float>(simd_normalize($0.anchor), base(of: $0)) }
+    /// `heights` are the towers' as drawn, by session.
+    static func instanceData(_ marks: [Mark], heights: [String: Float]) -> [SIMD4<Float>] {
+        pinned(marks).map {
+            SIMD4<Float>(simd_normalize($0.anchor), base(of: $0, height: heights[$0.sessionID] ?? $0.pull))
+        }
     }
 
     /// The visible pins in a view of `viewSize` points, nearest first. Pins
-    /// on the far side, hidden behind the ball, are left out.
+    /// on the far side, hidden behind the ball, are left out. `heights` are
+    /// the towers' as drawn (`OrbRenderer.towerHeights`); a mark without one
+    /// stands at its pull.
     public static func spots(
-        marks: [Mark], spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
+        marks: [Mark], heights: [String: Float] = [:], spinTime: Double, viewSize: CGSize,
+        rotationSpeed: Float = OrbLook.rotationSpeed
     ) -> [PinSpot] {
         let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed)
         let side = Double(min(viewSize.width, viewSize.height))
         let pointsPerUnit = side / 2 * Double(OrbGeometry.projectionScale)
         let headRadius = max(OrbLook.pinHitRadius, Double(OrbLook.pinHeadRadius) * pointsPerUnit * 1.5)
         return pinned(marks).compactMap { mark in
-            let world = model * SIMD4<Float>(head(of: mark), 1)
+            let world = model * SIMD4<Float>(head(of: mark, height: heights[mark.sessionID] ?? mark.pull), 1)
             // Behind the ball unless it sticks out past the core's outline.
             let outline = (world.x * world.x + world.y * world.y).squareRoot()
             guard world.z >= 0 || outline > 1.05 else { return nil }
@@ -59,9 +66,11 @@ public enum OrbPins {
     /// The pin a click at `point` (view points, origin bottom-left) lands on:
     /// the nearest one to the viewer when several overlap.
     public static func hit(
-        _ point: CGPoint, marks: [Mark], spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed
+        _ point: CGPoint, marks: [Mark], heights: [String: Float] = [:], spinTime: Double, viewSize: CGSize,
+        rotationSpeed: Float = OrbLook.rotationSpeed
     ) -> PinSpot? {
-        spots(marks: marks, spinTime: spinTime, viewSize: viewSize, rotationSpeed: rotationSpeed).first { spot in
+        spots(marks: marks, heights: heights, spinTime: spinTime, viewSize: viewSize, rotationSpeed: rotationSpeed)
+            .first { spot in
             hypot(point.x - spot.centre.x, point.y - spot.centre.y) <= spot.hitRadius
         }
     }

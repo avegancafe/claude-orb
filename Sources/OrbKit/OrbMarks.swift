@@ -1,92 +1,133 @@
 import Foundation
 import simd
 
-/// One session's marks as the orb draws them: a peak and a valley at its
-/// anchor, already eroded, plus what drives their motion.
+/// One session's marks as the orb draws them: its magnet (while the session
+/// is ongoing) and the valley its pulling has left, already eroded.
+///
+/// A mark only says what the magnet wants: how hard it pulls and when it
+/// was yanked. The tower's actual height, a spring chasing that pull, lives
+/// in `OrbFluid`, which steps it through time.
 public struct Mark: Equatable, Sendable {
     /// Unit vector on the orb where the marks sit.
     public var anchor: SIMD3<Float>
-    /// Peak height after erosion, as a fraction of the core radius.
-    public var peakHeight: Float
-    /// Valley depth after erosion, as a fraction of the core radius.
-    public var valleyDepth: Float
-    /// Shown by motion only: a waiting peak twitches, a working valley ripples.
+    /// The magnet's base pull: how tall the tower stands at rest, as a
+    /// fraction of the core radius. Grows with the work done.
+    public var pull: Float
+    /// The valley's mound height after erosion, as a fraction of the core
+    /// radius: the plastic set the pulling has left (see `OrbMarks.valley`).
+    public var valley: Float
     public var liveState: LiveState
-    /// Fixed per session, so no two marks move in step. 0..<2π.
+    /// Fixed per session, so no two towers move in step. 0..<2π.
     public var phase: Float
     /// When the session asked its latest questions, in seconds since the
-    /// reference date (`Date.timeIntervalSinceReferenceDate`). Each one
-    /// kicked the peak.
+    /// reference date (`Date.timeIntervalSinceReferenceDate`). Each yanked
+    /// the tower.
     public var questionTimes: [Double]
+    /// When its latest work events came in, on the same clock. Each pulled a
+    /// little harder for a moment.
+    public var workTimes: [Double]
     /// When the current wait started, on the same clock; nil unless waiting.
-    /// From then on the peak keeps getting small kicks: its twitch.
     public var waitingSince: Double?
     /// The session the marks belong to, so a click on its pin can find it.
     public var sessionID: String
 
     public init(
-        anchor: SIMD3<Float>, peakHeight: Float, valleyDepth: Float, liveState: LiveState, phase: Float,
-        questionTimes: [Double] = [], waitingSince: Double? = nil, sessionID: String = ""
+        anchor: SIMD3<Float>, pull: Float, valley: Float, liveState: LiveState, phase: Float,
+        questionTimes: [Double] = [], workTimes: [Double] = [], waitingSince: Double? = nil, sessionID: String = ""
     ) {
         self.anchor = anchor
-        self.peakHeight = peakHeight
-        self.valleyDepth = valleyDepth
+        self.pull = pull
+        self.valley = valley
         self.liveState = liveState
         self.phase = phase
         self.questionTimes = questionTimes
+        self.workTimes = workTimes
         self.waitingSince = waitingSince
         self.sessionID = sessionID
     }
 
-    /// This peak's spring: the same physics as the spikes, tuned per session.
-    public var spring: Spring {
-        let spread = OrbLook.peakBounceFrequencySpread * sin(phase * 3.7)
-        return Spring(
-            frequency: Double(OrbLook.peakBounceFrequency * (1 + spread)),
-            damping: Double(OrbLook.peakBounceDamping))
+    /// Whether a magnet is pulling up a tower: while the session is ongoing
+    /// (working or waiting). It vanishes when the session goes done, and the
+    /// tower snaps back.
+    public var hasMagnet: Bool { liveState != .done }
+
+    /// How hard the magnet pulls at `time` (seconds since the reference date):
+    /// its base pull, fluttering, plus the eased-off extra from recent work.
+    /// 0 without a magnet.
+    public func target(at time: Double) -> Float {
+        guard hasMagnet else { return 0 }
+        let flutter = liveState == .waiting
+            ? Flutter(interval: OrbLook.waitingFlutterInterval, amount: OrbLook.waitingFlutterAmount, seed: seed &+ 1)
+            : Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.flutterAmount, seed: seed)
+        var bump: Float = 0
+        for work in workTimes where work <= time {
+            bump += OrbLook.workPullBump * Float(exp(-(time - work) / OrbLook.workPullEase))
+        }
+        return pull * (1 + flutter.value(at: time)) + bump
     }
 
-    /// Every kick still ringing at `time` (seconds since the reference date):
-    /// one per recent question, plus the twitch kicks while waiting.
-    public func kicks(at time: Double) -> [Kick] {
-        let since = time - spring.ringDownTime
-        var kicks = questionTimes.filter { $0 >= since && $0 <= time }
-            .map { Kick(time: $0, strength: Double(OrbLook.peakQuestionKick)) }
-        if liveState == .waiting, let start = waitingSince {
-            let twitch = KickSchedule(
-                interval: OrbLook.peakWaitKickInterval, irregularity: OrbLook.peakWaitKickIrregularity,
-                strength: Double(OrbLook.peakWaitKickStrength), seed: UInt64(phase * 1_000_000))
-            kicks += twitch.kicks(from: max(start, since), to: time)
-        }
-        return kicks
+    /// A seed fixed per session, for its flutter.
+    var seed: UInt64 { UInt64(phase * 1_000_000) }
+}
+
+/// A magnet's flutter: at random moments, about one per `interval`-long slot
+/// (anywhere in it, so the gaps vary from almost nothing to two slots), the
+/// pull jumps to its base times 1 + a random amount within ±`amount`, and
+/// holds there until the next change. Symmetric, so over time it averages
+/// out to the base pull. Any moment can be asked for: nothing is remembered.
+public struct Flutter: Equatable, Sendable {
+    public var interval: Double
+    public var amount: Float
+    public var seed: UInt64
+
+    public init(interval: Double, amount: Float, seed: UInt64) {
+        self.interval = interval
+        self.amount = amount
+        self.seed = seed
+    }
+
+    /// The change of slot `slot`: when it happens, and the level it sets.
+    func change(_ slot: Int) -> (time: Double, level: Float) {
+        var rng = SplitMix64(seed: seed ^ (UInt64(bitPattern: Int64(slot)) &* 0x9E37_79B9_7F4A_7C15))
+        let time = (Double(slot) + 0.5 + 0.5 * Double(rng.nextSigned())) * interval
+        return (time, amount * rng.nextSigned())
+    }
+
+    /// The flutter at `time`, within ±`amount`.
+    public func value(at time: Double) -> Float {
+        guard interval > 0 else { return 0 }
+        let slot = Int((time / interval).rounded(.down))
+        let now = change(slot)
+        return time >= now.time ? now.level : change(slot - 1).level
     }
 }
 
-/// Turns sessions into marks: how tall peaks grow, how deep valleys dig, and
-/// how fast both erode.
+/// Turns sessions into marks: how hard magnets pull, how much valley the
+/// pulling leaves, and how fast valleys erode.
 // PROVISIONAL: "How do sessions shape the terrain?"
 public enum OrbMarks {
     /// Speeds erosion up for testing: `CLAUDE_ORB_EROSION_SCALE=1000` erodes a
     /// three-day half-life in about four minutes.
     public static let erosionScaleVariable = "CLAUDE_ORB_EROSION_SCALE"
 
-    /// Peak height for a session that has asked `questionCount` questions,
-    /// before erosion. Grows with every question, each adding less, and never
-    /// passes `peakMaxHeight`.
-    public static func peakHeight(questionCount: Int) -> Float {
-        guard questionCount > 0 else { return 0 }
-        return OrbLook.peakMaxHeight * (1 - exp(-Float(questionCount) / OrbLook.peakGrowthQuestions))
+    /// A magnet's base pull after `workSeconds` of work: `towerMinHeight` at
+    /// first, rising with every minute, each adding less, towards `towerMaxHeight`.
+    public static func pull(workSeconds: Double) -> Float {
+        let minutes = Float(max(workSeconds, 0) / 60)
+        let grown = 1 - exp(-minutes / OrbLook.towerGrowthMinutes)
+        return OrbLook.towerMinHeight + (OrbLook.towerMaxHeight - OrbLook.towerMinHeight) * grown
     }
 
-    /// Valley depth for `workSeconds` of work, before erosion: logarithmic in
-    /// the minutes worked, capped at `valleyMaxDepth`.
-    public static func valleyDepth(workSeconds: Double) -> Float {
+    /// The valley a magnet leaves behind, before erosion: a plastic set that
+    /// grows with how hard and how long it pulled (pull × work minutes) and
+    /// saturates at `valleyMaxHeight`. 0 for a session that never worked.
+    public static func valley(workSeconds: Double) -> Float {
         guard workSeconds > 0 else { return 0 }
-        let depth = OrbLook.valleyDepthPerLogMinute * Float(log(1 + workSeconds / 60))
-        return min(depth, OrbLook.valleyMaxDepth)
+        let strain = pull(workSeconds: workSeconds) * Float(workSeconds / 60)
+        return OrbLook.valleyMaxHeight * (1 - exp(-strain / OrbLook.valleySaturation))
     }
 
-    /// What's left of a mark `age` seconds after its session's last event:
+    /// What's left of a valley `age` seconds after its session's last event:
     /// 1 when fresh, halving every `erosionHalfLife`. `scale` speeds it up.
     public static func erosion(age: TimeInterval, scale: Double = 1) -> Float {
         let halfLives = max(age, 0) * max(scale, 0) / OrbLook.erosionHalfLife
@@ -102,67 +143,28 @@ public enum OrbMarks {
     }
 
     /// The marks to draw at `now`: the `limit` most recently active sessions,
-    /// eroded, minus any that have faded away.
+    /// minus done ones whose valleys have eroded away.
     public static func marks<S: Sequence>(
         from sessions: S, now: Date, erosionScale: Double = 1, limit: Int = OrbLook.maxMarks
     ) -> [Mark] where S.Element == OrbSession {
         let recent = sessions.sorted { ($0.lastEventAt, $0.id) > ($1.lastEventAt, $1.id) }.prefix(max(limit, 0))
         return recent.compactMap { session in
             let left = erosion(age: now.timeIntervalSince(session.lastEventAt), scale: erosionScale)
-            let peak = peakHeight(questionCount: session.questionCount) * left
-            let valley = valleyDepth(workSeconds: session.workSeconds) * left
-            let visible = max(peak / OrbLook.peakMaxHeight, valley / OrbLook.valleyMaxDepth)
-            // A live session always shows, so its motion can't vanish with its marks.
-            guard visible >= OrbLook.markFadeThreshold || session.liveState != .done else { return nil }
+            let valley = valley(workSeconds: session.workSeconds) * left
+            // A live session always shows, so its tower can't vanish with its valley.
+            guard valley / OrbLook.valleyMaxHeight >= OrbLook.markFadeThreshold || session.liveState != .done
+            else { return nil }
             let anchor = SIMD3<Float>(Float(session.anchor.x), Float(session.anchor.y), Float(session.anchor.z))
             let phase = Float(Double(StableHash.fnv1a64(session.id) % 1_000_000) / 1_000_000 * 2 * .pi)
             let waiting = session.liveState == .waiting ? session.waitingSince : nil
             return Mark(
-                anchor: simd_normalize(anchor), peakHeight: peak, valleyDepth: valley,
+                anchor: simd_normalize(anchor), pull: pull(workSeconds: session.workSeconds), valley: valley,
                 liveState: session.liveState, phase: phase,
-                // Older questions have long since rung down.
+                // Older questions and work have long since rung down.
                 questionTimes: session.questionTimes.suffix(4).map(\.timeIntervalSinceReferenceDate),
+                workTimes: session.workTimes.map(\.timeIntervalSinceReferenceDate),
                 waitingSince: waiting?.timeIntervalSinceReferenceDate,
                 sessionID: session.id)
         }
-    }
-}
-
-// MARK: - Per-frame motion
-
-extension Mark {
-    /// The three entries the vertex shader reads for this mark at `time`
-    /// (seconds since the reference date, the clock its kicks are on):
-    /// - anchor (xyz) and peak height with its bounce (w);
-    /// - peak tip direction (xyz) and valley depth (w);
-    /// - valley ripple height, ripple phase, how strongly the mark clears
-    ///   spikes, unused.
-    func shaderData(at time: Double) -> [SIMD4<Float>] {
-        // A new question kicks the peak up and it rings down; a waiting peak
-        // keeps getting small kicks (its twitch); a done one settles still.
-        let bounce = Float(spring.displacement(
-            at: time, kicks: kicks(at: time), limit: Double(OrbLook.peakBounceLimit)))
-        let height = peakHeight * (1 + bounce)
-        // The tip jerks sideways with the bounce, in a direction fixed per session.
-        let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
-        let a = simd_normalize(simd_cross(anchor, helper))
-        let b = simd_cross(anchor, a)
-        let side = a * cos(phase) + b * sin(phase)
-        let tip = simd_normalize(anchor + side * OrbLook.peakTwitchLean * bounce / OrbLook.peakBounceLimit)
-
-        var ripple: Float = 0
-        var ripplePhase: Float = 0
-        if liveState == .working {
-            ripple = OrbLook.valleyRippleAmplitude
-            ripplePhase = OrbRenderer.wavePhase(
-                time: time, speed: OrbLook.valleyRippleSpeed, length: OrbLook.valleyRippleLength) + phase
-        }
-
-        let presence = min(1, max(peakHeight / OrbLook.peakMaxHeight, valleyDepth / OrbLook.valleyMaxDepth))
-        return [
-            SIMD4<Float>(anchor, max(height, 0)),
-            SIMD4<Float>(tip, valleyDepth),
-            SIMD4<Float>(ripple, ripplePhase, OrbLook.markSpikeClearing * presence, 0),
-        ]
     }
 }

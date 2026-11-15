@@ -1,0 +1,298 @@
+import Foundation
+import simd
+
+/// The orb's fluid: a damped wave field over the sphere, and the towers that
+/// magnets pull up out of it.
+///
+/// The surface is a height field on the points of a coarse icosphere (the
+/// wave grid), stepped at a fixed rate:
+///
+///     h_tt = c²∇²h − γ·h_t − k·h + forcing
+///
+/// Nothing forces it on its own, so with nothing happening it settles flat.
+/// The forcing comes from the towers: each is a damped spring chasing its
+/// magnet's pull (`Mark.target(at:)`), and as it moves it pushes the fluid
+/// round its foot: rising draws the ring in, dropping pushes it out. So a
+/// magnet appearing, being yanked, fluttering or vanishing (the snap-back)
+/// sends waves across the surface, sized by how fast the tower moved.
+///
+/// Unlike the rest of the renderer this keeps state from frame to frame, so
+/// it has a few rules:
+/// - asking for the time it's already at changes nothing;
+/// - going back in time, or a gap longer than `waveMaxCatchUp` (a sleep,
+///   the orb hidden), starts again at rest: flat, every tower standing still
+///   at its pull;
+/// - towers there when it starts stand at rest; a magnet that appears later
+///   pulls its tower up from the flat surface.
+public final class OrbFluid {
+    /// The wave grid: points (unit vectors), and each one's neighbours.
+    let points: [SIMD3<Float>]
+    private let neighbourStart: [Int32]
+    private let neighbours: [Int32]
+    /// 1 / each point's neighbour count.
+    private let inverseDegree: [Float]
+    /// The push from the towers this step, per point; reused between steps.
+    private var force: [Float]
+    /// The grid's average spacing, in radians.
+    let spacing: Float
+    /// The render mesh's points past the wave grid's, and the two wave-grid
+    /// points each lies between.
+    private let renderParents: [SIMD2<UInt32>]
+
+    /// Wave heights and their speeds, per wave-grid point.
+    private(set) var height: [Float]
+    private var speed: [Float]
+    /// The time the fluid has been stepped to, in seconds since the reference
+    /// date; nil until the first `advance`.
+    public private(set) var time: Double?
+
+    public var motion: OrbTheme.Motion
+    private var towers: [String: Tower] = [:]
+
+    /// One tower: a spring chasing its magnet's pull, and where its foot pushes.
+    struct Tower {
+        var mark: Mark
+        /// Height above the surface (core radii) and its upward speed.
+        var height: Float
+        var speed: Float
+        /// The latest question already yanked for.
+        var lastYank: Double
+        /// The wave-grid points round its foot, and how much each is pushed.
+        var foot: [(index: Int32, weight: Float)]
+    }
+
+    /// - Parameter renderLevels: the render mesh's icosphere; its level
+    ///   `OrbLook.waveGridSubdivisions` is the wave grid.
+    public init(renderLevels levels: OrbMesh.Levels, motion: OrbTheme.Motion) {
+        let level = min(OrbLook.waveGridSubdivisions, levels.indices.count - 1)
+        let count = levels.vertexCounts[level]
+        points = Array(levels.positions.prefix(count))
+        var sets = [Set<Int32>](repeating: [], count: count)
+        let indices = levels.indices[level]
+        var total: Float = 0, edges = 0
+        for f in stride(from: 0, to: indices.count, by: 3) {
+            let t = [Int32(indices[f]), Int32(indices[f + 1]), Int32(indices[f + 2])]
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                if sets[Int(a)].insert(b).inserted {
+                    total += acos(min(simd_dot(points[Int(a)], points[Int(b)]), 1))
+                    edges += 1
+                }
+                sets[Int(b)].insert(a)
+            }
+        }
+        spacing = total / Float(max(edges, 1))
+        var start: [Int32] = [0]
+        var list: [Int32] = []
+        for set in sets {
+            list += set.sorted()
+            start.append(Int32(list.count))
+        }
+        neighbourStart = start
+        neighbours = list
+        inverseDegree = sets.map { 1 / Float(max($0.count, 1)) }
+        force = [Float](repeating: 0, count: count)
+        renderParents = Array(levels.parents.dropFirst(count - 12))
+        height = [Float](repeating: 0, count: count)
+        speed = [Float](repeating: 0, count: count)
+        self.motion = motion
+    }
+
+    // MARK: Stepping
+
+    /// Steps the fluid to `time` (seconds since the reference date) with
+    /// these marks, at the fixed `waveStepRate`.
+    public func advance(to time: Double, marks: [Mark]) {
+        guard let now = self.time, time >= now, time - now <= OrbLook.waveMaxCatchUp else {
+            reset(at: time, marks: marks)
+            return
+        }
+        sync(marks, at: now)
+        let dt = 1 / OrbLook.waveStepRate
+        var t = now
+        while t + dt <= time + 1e-9 {
+            t += dt
+            step(dt: Float(dt), at: t)
+        }
+        self.time = t
+    }
+
+    /// Flat, still, every tower at rest at its pull.
+    private func reset(at time: Double, marks: [Mark]) {
+        for i in height.indices {
+            height[i] = 0
+            speed[i] = 0
+        }
+        towers = [:]
+        for mark in marks {
+            towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time))
+        }
+        self.time = time
+    }
+
+    /// New marks get a tower rising from the surface; gone ones are dropped.
+    private func sync(_ marks: [Mark], at time: Double) {
+        var seen = Set<String>()
+        for mark in marks {
+            seen.insert(mark.sessionID)
+            if towers[mark.sessionID] != nil {
+                towers[mark.sessionID]!.mark = mark
+            } else {
+                towers[mark.sessionID] = makeTower(mark, at: time, height: 0)
+            }
+        }
+        for id in towers.keys where !seen.contains(id) { towers[id] = nil }
+    }
+
+    private func makeTower(_ mark: Mark, at time: Double, height: Float) -> Tower {
+        // Questions already asked by now don't yank again.
+        let lastYank = mark.questionTimes.filter { $0 <= time }.max() ?? -.infinity
+        let ringRadius = OrbLook.towerWidth * OrbLook.footRingRadius
+        let reach = cos(min(ringRadius + 3 * OrbLook.footRingWidth, .pi))
+        var foot: [(Int32, Float)] = []
+        for (i, p) in points.enumerated() {
+            let c = simd_dot(p, mark.anchor)
+            guard c >= reach else { continue }
+            let x = (acos(min(c, 1)) - ringRadius) / OrbLook.footRingWidth
+            foot.append((Int32(i), exp(-x * x)))
+        }
+        return Tower(mark: mark, height: height, speed: 0, lastYank: lastYank, foot: foot)
+    }
+
+    /// The spring frequency of a tower, fixed per session around the theme's.
+    func frequency(of mark: Mark) -> Float {
+        motion.magnetFrequency * (1 + OrbLook.magnetFrequencySpread * sin(mark.phase * 3.7))
+    }
+
+    private func step(dt: Float, at t: Double) {
+        let n = height.count
+        for i in 0..<n { force[i] = 0 }
+        // Towers: each spring chases its magnet's pull; a new question yanks
+        // it upwards; its speed pushes the fluid round its foot.
+        for id in towers.keys {
+            var tower = towers[id]!
+            let mark = tower.mark
+            let omega = frequency(of: mark)
+            if let question = mark.questionTimes.filter({ $0 > tower.lastYank && $0 <= t }).max() {
+                if mark.hasMagnet {
+                    tower.speed += OrbLook.questionYank * omega * max(mark.pull, OrbLook.towerMinHeight)
+                }
+                tower.lastYank = question
+            }
+            let target = mark.target(at: t)
+            let accel = omega * omega * (target - tower.height) - 2 * motion.magnetDamping * omega * tower.speed
+            tower.speed += dt * accel
+            tower.height += dt * tower.speed
+            let push = -OrbLook.footCoupling * tower.speed
+            for (index, weight) in tower.foot { force[Int(index)] += push * weight }
+            towers[id] = tower
+        }
+
+        // The wave equation, semi-implicit Euler: speeds first, then heights.
+        // Raw pointers and plain loops: this runs 60 times a second, and in
+        // debug builds (the tests) ranges and checked subscripts cost far more.
+        let c2 = motion.waveSpeed * motion.waveSpeed
+        let laplace = 4 / (spacing * spacing)
+        let gamma = motion.waveDamping, k = motion.waveStiffness
+        height.withUnsafeMutableBufferPointer { hb in
+            speed.withUnsafeMutableBufferPointer { vb in
+                neighbourStart.withUnsafeBufferPointer { sb in
+                    neighbours.withUnsafeBufferPointer { lb in
+                        inverseDegree.withUnsafeBufferPointer { db in
+                            force.withUnsafeBufferPointer { fb in
+                                let h = hb.baseAddress!, v = vb.baseAddress!, start = sb.baseAddress!
+                                let list = lb.baseAddress!, degree = db.baseAddress!, f = fb.baseAddress!
+                                var i = 0
+                                while i < n {
+                                    var j = Int(start[i])
+                                    let end = Int(start[i + 1])
+                                    var sum: Float = 0
+                                    while j < end {
+                                        sum += h[Int(list[j])]
+                                        j += 1
+                                    }
+                                    let lap = laplace * (sum * degree[i] - h[i])
+                                    v[i] += dt * (c2 * lap - gamma * v[i] - k * h[i] + f[i])
+                                    i += 1
+                                }
+                                i = 0
+                                while i < n {
+                                    h[i] += dt * v[i]
+                                    i += 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Reading it
+
+    /// A tower's height as drawn: softly limited, so a pile-up of bounces
+    /// stays in view and a snap-back dips only a little below the surface.
+    public func towerHeight(_ sessionID: String) -> Float {
+        guard let tower = towers[sessionID] else { return 0 }
+        return Self.limited(tower.height)
+    }
+
+    /// A tower's upward speed, in core radii per second.
+    public func towerSpeed(_ sessionID: String) -> Float { towers[sessionID]?.speed ?? 0 }
+
+    /// Unchanged up to three quarters of each limit, then easing into it.
+    static func limited(_ height: Float) -> Float {
+        func soft(_ x: Float, _ limit: Float) -> Float {
+            let knee = 0.75 * limit
+            return x <= knee ? x : knee + (limit - knee) * tanh((x - knee) / (limit - knee))
+        }
+        let top = OrbLook.towerMaxHeight * (1 + OrbLook.towerOvershootLimit)
+        return height >= 0 ? soft(height, top) : -soft(-height, OrbLook.towerDipLimit)
+    }
+
+    /// The wave height at every render-mesh point, softly limited to
+    /// `waveMaxHeight`: wave-grid points first, then each finer point
+    /// halfway between its parents.
+    public func renderHeights() -> [Float] {
+        let top = OrbLook.waveMaxHeight
+        var out = height.map { top * tanh($0 / top) }
+        out.reserveCapacity(height.count + renderParents.count)
+        for parents in renderParents {
+            out.append((out[Int(parents.x)] + out[Int(parents.y)]) / 2)
+        }
+        return out
+    }
+
+    /// The waves' energy: motion, stiffness and stretch, summed over the grid.
+    public var energy: Double {
+        let c2 = Double(motion.waveSpeed * motion.waveSpeed)
+        let ell2 = Double(spacing * spacing)
+        var total = 0.0
+        for i in height.indices {
+            let h = Double(height[i]), v = Double(speed[i])
+            total += 0.5 * v * v + 0.5 * Double(motion.waveStiffness) * h * h
+            for j in Int(neighbourStart[i])..<Int(neighbourStart[i + 1]) {
+                let d = Double(height[Int(neighbours[j])]) - h
+                total += 0.25 * c2 * d * d / ell2 / 3
+            }
+        }
+        return total
+    }
+
+    /// Energy-weighted mean angle (radians) from `point` of the waves'
+    /// motion: how far out from there they have spread.
+    func spread(from point: SIMD3<Float>) -> Double {
+        var weighted = 0.0, total = 0.0
+        for i in height.indices {
+            let e = Double(speed[i] * speed[i]) + Double(motion.waveStiffness * height[i] * height[i])
+            weighted += e * Double(acos(min(max(simd_dot(points[i], point), -1), 1)))
+            total += e
+        }
+        return total > 0 ? weighted / total : 0
+    }
+
+    /// Sets the waves directly, for tests.
+    func setWaves(height newHeight: [Float], speed newSpeed: [Float]) {
+        height = newHeight
+        speed = newSpeed
+    }
+}
