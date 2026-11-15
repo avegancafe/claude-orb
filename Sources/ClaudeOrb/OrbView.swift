@@ -7,6 +7,11 @@ import OrbKit
 final class OrbView: MTKView, MTKViewDelegate {
     /// Called when a drag ends, so the new position can be saved.
     var onMoved: (() -> Void)?
+    /// The marks to draw at a moment. Polled about once a second: erosion is
+    /// slow, and a live-state change showing up within a second is plenty.
+    var markSource: ((Date) -> [Mark])?
+    private var lastMarkRefresh: CFTimeInterval = -.infinity
+    private static let markRefreshInterval: CFTimeInterval = 1
 
     private let renderer: OrbRenderer
     private let commandQueue: MTLCommandQueue
@@ -67,10 +72,15 @@ final class OrbView: MTKView, MTKViewDelegate {
             let drawable = currentDrawable,
             let commandBuffer = commandQueue.makeCommandBuffer()
         else { return }
+        let now = CACurrentMediaTime()
+        if let markSource, now - lastMarkRefresh >= Self.markRefreshInterval {
+            renderer.marks = markSource(Date())
+            lastMarkRefresh = now
+        }
         let size = drawableSize
         renderer.encode(
             into: commandBuffer, pass: pass,
-            time: CACurrentMediaTime() - startTime,
+            time: now - startTime,
             aspect: Float(size.width / max(size.height, 1)))
         commandBuffer.present(drawable)
         commandBuffer.commit()

@@ -11,6 +11,7 @@ struct OrbUniforms {
     var warbleDetail: SIMD4<Float>
     var flow: SIMD4<Float>
     var wave: SIMD4<Float>
+    var marks: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -32,6 +33,9 @@ public final class OrbRenderer {
     private let indexCount: Int
     private let spikeBases: [SpikeBase]
     private let waveSources: [WaveSource]
+    /// Peaks and valleys to draw, most recently active first. At most
+    /// `OrbLook.maxMarks` are drawn.
+    public var marks: [Mark] = []
 
     public init(
         device: MTLDevice,
@@ -84,12 +88,17 @@ public final class OrbRenderer {
     public func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float) {
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.label = "Orb"
+        let drawnMarks = marks.prefix(OrbLook.maxMarks)
         var uniforms = Self.uniforms(
-            time: time, aspect: aspect, spikeCount: spikeBases.count, waveSourceCount: waveSources.count)
+            time: time, aspect: aspect, spikeCount: spikeBases.count, waveSourceCount: waveSources.count,
+            markCount: drawnMarks.count)
         // Per-frame shape data: two entries per spike (body, then tip), then
         // one per wave source. Small enough for setVertexBytes (under 4 KB),
         // so no buffer juggling.
         var spikes = Self.shapeData(spikes: spikeBases, waveSources: waveSources, time: time)
+        // Three entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
+        var markData = drawnMarks.flatMap { $0.shaderData(at: time) }
+        if markData.isEmpty { markData = [.zero] }
         encoder.setRenderPipelineState(pipeline)
         encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.none)
@@ -99,11 +108,22 @@ public final class OrbRenderer {
         encoder.setVertexBuffer(positionBuffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.setVertexBytes(&spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, index: 2)
+        encoder.setVertexBytes(&markData, length: markData.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<OrbUniforms>.stride, index: 1)
         encoder.drawIndexedPrimitives(
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
         encoder.endEncoding()
+    }
+
+    /// The orb's own (object-space) direction that points along `direction`
+    /// on screen at `time` (+z towards the viewer). For placing anchors where
+    /// a test or a snapshot can see them.
+    public static func objectDirection(forView direction: SIMD3<Float>, time: Double) -> SIMD3<Float> {
+        let model = uniforms(time: time, aspect: 1, spikeCount: 0, waveSourceCount: 0).model
+        let world = SIMD4<Float>(simd_normalize(direction), 0)
+        let object = model.transpose * world  // a rotation: its inverse is its transpose
+        return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
     }
 
     /// The per-frame shape data the vertex shader reads from buffer 2.
@@ -119,7 +139,9 @@ public final class OrbRenderer {
         return data.isEmpty ? [.zero] : data
     }
 
-    static func uniforms(time: Double, aspect: Float, spikeCount: Int, waveSourceCount: Int) -> OrbUniforms {
+    static func uniforms(
+        time: Double, aspect: Float, spikeCount: Int, waveSourceCount: Int, markCount: Int = 0
+    ) -> OrbUniforms {
         let spin = Float(time.truncatingRemainder(dividingBy: 2 * .pi / Double(OrbLook.rotationSpeed)))
             * OrbLook.rotationSpeed
         let model = rotationX(OrbLook.axisTilt) * rotationY(spin)
@@ -164,6 +186,9 @@ public final class OrbRenderer {
             wave: [
                 OrbLook.waveAmplitude, 2 * .pi / OrbLook.waveLength,
                 wavePhase(time: time, speed: OrbLook.waveSpeed, length: OrbLook.waveLength), 0,
+            ],
+            marks: [
+                Float(markCount), 2 * .pi / OrbLook.valleyRippleLength, OrbLook.peakWidth, OrbLook.valleyWidth,
             ],
             material: [OrbLook.roughness, OrbLook.specularStrength, OrbLook.ambient, Float(spikeCount)],
             color: SIMD4<Float>(OrbLook.color, 1),
