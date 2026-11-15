@@ -5,34 +5,94 @@
 # ../hooks/hooks.json), with the event's JSON on stdin. It appends one line to
 # the event file:
 #
-#   {"t":<unix time in ns>,"ppid":<claude's pid>,"event":<the hook JSON>}
+#   {"t":<unix time in ns>,"ppid":<claude's pid>,"event":{<allowlisted fields>}}
 #
 # and nothing else. The orb app tails that file, so the app doesn't have to be
 # running: lines wait on disk and the app replays them when it starts.
+#
+# Only an ALLOWLIST of fields is kept (see %KEEP below), so prompts, tool
+# input, tool output and anything Claude Code adds to payloads later stay out
+# by default. The one piece of user content kept is the question text of an
+# AskUserQuestion call, which the peek will show.
 #
 # Rules (from "What can Claude Code hooks tell the orb?"):
 # - Always exit 0 and print nothing. Exit 2 would block the session; any other
 #   failure shows a "hook error" notice in the transcript; stdout would be read
 #   by Claude Code.
 # - Never contact the app or wait on anything but the local append.
-# - One write per line, with O_APPEND, so concurrent sessions never interleave
-#   inside a line.
 #
 # Event file: $CLAUDE_ORB_EVENT_FILE if set, otherwise
-# ~/Library/Application Support/ClaudeOrb/events.jsonl (keep in step with
-# EventFile.swift). It holds prompts and tool output, so it's private to the
-# user (directory 0700, file 0600).
+# ~/Library/Application Support/ClaudeOrb/events.jsonl. Keep in step with
+# EventFile.swift. Private to the user (directory 0700, files 0600).
+#
+# Rotation: when the event file has reached the size cap (5 MB, or
+# $CLAUDE_ORB_EVENT_FILE_MAX_BYTES), it's renamed to events.1.jsonl, replacing
+# the previous one, and a fresh file is started. So at most two files, about
+# 10 MB, ever exist. A lock file (events.jsonl.lock) makes the size check,
+# rename and append one step, so concurrent sessions never rotate twice.
 #
 # Written in perl because it ships with macOS, starts fast and needs no build
-# step inside a plugin. Core modules only.
+# step inside a plugin. JSON::XS ships with macOS too (System/Library/Perl/
+# Extras) and parses a 2 MB payload in about 9 ms; JSON::PP is the fallback.
 
 use strict;
 no warnings;
-use Fcntl qw(O_WRONLY O_APPEND O_CREAT);
+use Fcntl qw(O_WRONLY O_APPEND O_CREAT :flock);
 use File::Path qw(make_path);
 use Time::HiRes qw(gettimeofday);
 
 umask 077;
+
+my $DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+my $MAX_STRING = 4000;
+
+# Fields kept per event. Everything else is dropped.
+my @COMMON = qw(session_id hook_event_name cwd);
+my %KEEP = (
+    SessionStart       => [qw(source)],
+    SessionEnd         => [qw(reason)],
+    StopFailure        => [qw(error)],
+    Notification       => [qw(notification_type)],
+    PreToolUse         => [qw(tool_name)],
+    PostToolUse        => [qw(tool_name duration_ms)],
+    PostToolUseFailure => [qw(tool_name duration_ms)],
+    PermissionRequest  => [qw(tool_name)],
+);
+
+sub json_codec {
+    my $codec = eval { require JSON::XS; JSON::XS->new };
+    $codec ||= eval { require JSON::PP; JSON::PP->new };
+    return $codec ? $codec->utf8->canonical : undef;
+}
+
+sub clip {
+    my ($s) = @_;
+    return length($s) > $MAX_STRING ? substr($s, 0, $MAX_STRING) : $s;
+}
+
+# Copies only allowlisted scalar fields; returns undef for anything that isn't
+# a JSON object.
+sub allowlisted {
+    my ($in) = @_;
+    return undef unless ref $in eq 'HASH';
+    my $name = $in->{hook_event_name};
+    my %out;
+    for my $key (@COMMON, @{ $KEEP{ defined $name && !ref $name ? $name : '' } || [] }) {
+        my $value = $in->{$key};
+        next if !defined $value || ref $value;
+        $out{$key} = $key eq 'duration_ms' ? $value + 0 : clip("$value");
+    }
+    # The question text of an AskUserQuestion call, for the peek.
+    if (($name // '') eq 'PreToolUse' && ($in->{tool_name} // '') eq 'AskUserQuestion') {
+        my $questions = ref $in->{tool_input} eq 'HASH' ? $in->{tool_input}{questions} : undef;
+        if (ref $questions eq 'ARRAY') {
+            my @text = map { clip("$_->{question}") }
+                grep { ref $_ eq 'HASH' && defined $_->{question} && !ref $_->{question} } @$questions;
+            $out{questions} = \@text if @text;
+        }
+    }
+    return \%out;
+}
 
 eval {
     my $path = $ENV{CLAUDE_ORB_EVENT_FILE};
@@ -41,25 +101,31 @@ eval {
         die unless defined $home && length $home;
         $path = "$home/Library/Application Support/ClaudeOrb/events.jsonl";
     }
+    my $max = $ENV{CLAUDE_ORB_EVENT_FILE_MAX_BYTES};
+    $max = $DEFAULT_MAX_BYTES unless defined $max && $max =~ /^\d+$/ && $max > 0;
 
     local $/;
     binmode STDIN;
-    my $event = <STDIN>;
-    $event = '' unless defined $event;
-    # Hook JSON is a single object. Raw newlines can only sit between tokens
-    # (inside strings they're escaped), so dropping them keeps it valid and
-    # keeps it on one line.
-    $event =~ s/[\r\n]+//g;
-    $event =~ s/^\s+|\s+$//g;
-    $event = 'null' unless $event =~ /^\{.*\}$/s;
+    my $raw = <STDIN>;
+    my $codec = json_codec() or die;
+    my $parsed = eval { $codec->decode(defined $raw ? $raw : '') };
+    my $event = allowlisted($parsed);
+    my $event_json = defined $event ? $codec->encode($event) : 'null';
 
     # Integer nanoseconds: a float would lose precision at this magnitude.
     my ($seconds, $micros) = gettimeofday();
     my $t = $seconds * 1000000000 + $micros * 1000;
-    my $line = sprintf('{"t":%d,"ppid":%d,"event":', $t, getppid()) . $event . "}\n";
+    my $line = sprintf('{"t":%d,"ppid":%d,"event":', $t, getppid()) . $event_json . "}\n";
 
     (my $dir = $path) =~ s{/[^/]*$}{};
     make_path($dir) if length $dir && !-d $dir;
+
+    (my $rotated = $path) =~ s{(\.jsonl)?$}{.1.jsonl};
+    sysopen(my $lock, "$path.lock", O_WRONLY | O_CREAT, 0600) or die;
+    flock($lock, LOCK_EX) or die;
+
+    my $size = -s $path;
+    rename($path, $rotated) if defined $size && $size >= $max;
 
     sysopen(my $fh, $path, O_WRONLY | O_APPEND | O_CREAT, 0600) or die;
     binmode $fh;
@@ -70,6 +136,7 @@ eval {
         $offset += $written;
     }
     close $fh;
+    close $lock;  # releases the lock
 };
 
 exit 0;

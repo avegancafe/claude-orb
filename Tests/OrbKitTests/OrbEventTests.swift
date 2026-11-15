@@ -31,10 +31,21 @@ struct OrbEventTests {
         #expect(stop.logDescription == "[s] Stop")
     }
 
-    @Test func marksSubagentEvents() throws {
-        let event = try #require(OrbEvent.parse(line: Self.line(
-            #"{"session_id":"abcdefghij","hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1"}"#)))
-        #expect(event.logDescription == "[abcdefgh] PostToolUse Bash (subagent)")
+    @Test func readsDurationAndQuestions() throws {
+        let post = try #require(OrbEvent.parse(line: Self.line(
+            #"{"session_id":"abcdefghij","hook_event_name":"PostToolUse","tool_name":"Bash","duration_ms":12}"#)))
+        #expect(post.durationMS == 12)
+        #expect(post.logDescription == "[abcdefgh] PostToolUse Bash 12ms")
+
+        let ask = try #require(OrbEvent.parse(line: Self.line(
+            #"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","questions":["Ship it?","Now?"]}"#)))
+        #expect(ask.questions == ["Ship it?", "Now?"])
+        #expect(ask.logDescription == #"[s] PreToolUse AskUserQuestion "Ship it?""#)
+    }
+
+    @Test func rotatedFileName() {
+        #expect(EventFile.rotatedURL(for: URL(fileURLWithPath: "/a/events.jsonl")).path == "/a/events.1.jsonl")
+        #expect(EventFile.rotatedURL(for: URL(fileURLWithPath: "/a/log")).path == "/a/log.1.jsonl")
     }
 
     @Test(arguments: [
