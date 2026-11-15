@@ -6,9 +6,11 @@
 
 **Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows.
 
-**Warble**: the orb's gentle, constant surface motion. It calms when few sessions are live. It isn't a live state, and pins don't warble.
+**Magnet**: the imagined pull above each ongoing session's anchor that draws its tower up out of the fluid. A magnet appears when the session starts, pulls a little harder or eases off as the session works, yanks on each question, and vanishes when the session ends.
 
-**Raindrop**: an occasional, semi-random impact on the surface that sends rings rippling across the fluid. It isn't a live state and means nothing about any session.
+**Warble**: the waves that run across the fluid after something happens: a magnet appearing, vanishing or changing its pull, a raindrop, or a click. Nothing moves the surface on its own, so with nothing happening the waves settle and the fluid goes still. It isn't a live state, and pins don't warble.
+
+**Raindrop**: a rare, semi-random impact on the surface that sends rings rippling across the fluid. It isn't a live state and means nothing about any session.
 
 **Anchor**: the point on the orb's surface a session claims when it starts, picked with Perlin noise. All of that session's marks are made there.
 
