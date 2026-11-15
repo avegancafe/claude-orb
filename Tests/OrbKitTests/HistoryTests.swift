@@ -95,12 +95,34 @@ struct HistoryTests {
 
     // MARK: Load, then replay
 
-    @Test func replayingAfterALoadChangesNothing() throws {
+    @Test func replayingAfterALoadCountsNothingTwice() throws {
         let original = Self.store(Self.morning)
         var reloaded = try Self.reloaded(original)
-        let changes = reloaded.apply(Self.morning)
-        #expect(changes.isEmpty)
+        reloaded.apply(Self.morning)
         #expect(Self.records(reloaded) == Self.records(original))
+        // Replaying again changes nothing at all.
+        #expect(reloaded.apply(Self.morning).isEmpty)
+    }
+
+    @Test func aSessionStillWaitingAcrossARelaunchKeepsWaiting() throws {
+        // Beta asked for permission and nobody has answered yet when the orb
+        // quits. History doesn't save live state, but the event file still
+        // has the request: replaying it brings the wait (and the pin) back.
+        let original = Self.store(Self.morning)
+        var reloaded = try Self.reloaded(original)
+        #expect(reloaded.sessions["beta"]?.liveState == .done, "nothing replayed yet")
+
+        let changes = reloaded.apply(Self.morning)
+        let beta = try #require(reloaded.sessions["beta"])
+        #expect(beta.liveState == .waiting)
+        #expect(beta.waitingSince == original.sessions["beta"]?.waitingSince)
+        #expect(beta.waitingReason == .permission(tool: "Bash"))
+        #expect(beta.questionCount == 1, "restored, not counted again")
+        #expect(changes.last == LiveStateChange(
+            sessionID: "beta", from: .working, to: .waiting, at: SessionStoreTests.date(53)))
+        for id in ["alpha", "beta"] {
+            #expect(reloaded.sessions[id]?.liveState == original.sessions[id]?.liveState)
+        }
     }
 
     @Test func newEventsAfterALoadCountOnce() throws {

@@ -58,9 +58,11 @@ public struct SessionStore: Equatable, Sendable {
     /// Applies one event and returns the live-state changes it caused.
     @discardableResult
     public mutating func apply(_ event: OrbEvent) -> [LiveStateChange] {
-        if let watermark = historyWatermarks[event.sessionID], event.time <= watermark { return [] }
         guard seen.insert(EventKey(time: event.time, name: event.name, sessionID: event.sessionID)).inserted
         else { return [] }
+        if let watermark = historyWatermarks[event.sessionID], event.time <= watermark {
+            return replayLiveState(event)
+        }
 
         let time = event.date
         var changes: [LiveStateChange] = []
@@ -102,8 +104,31 @@ public struct SessionStore: Equatable, Sendable {
         return changes
     }
 
+    /// An event the history already counts: its questions, work, times and
+    /// folder are in the loaded session, so only its effect on live state is
+    /// replayed. History doesn't save live state, so without this a session
+    /// still waiting across a relaunch of the orb would lose its pin until the
+    /// question was answered.
+    private mutating func replayLiveState(_ event: OrbEvent) -> [LiveStateChange] {
+        guard var session = sessions[event.sessionID] else { return [] }
+        let before = session.liveState
+        let time = event.date
+        if event.agentID == nil {
+            Self.updateLiveState(&session, for: event, at: time, counting: false)
+        } else if event.kind == .work, session.liveState == .done, session.endedAt == nil {
+            session.liveState = .working
+        }
+        sessions[event.sessionID] = session
+        guard session.liveState != before else { return [] }
+        return [LiveStateChange(sessionID: event.sessionID, from: before, to: session.liveState, at: time)]
+    }
+
     // PROVISIONAL: "How do sessions shape the terrain?"
-    private static func updateLiveState(_ session: inout OrbSession, for event: OrbEvent, at time: Date) {
+    /// - Parameter counting: false when replaying an event the history already
+    ///   counts: the live state moves, but questions aren't counted twice.
+    private static func updateLiveState(
+        _ session: inout OrbSession, for event: OrbEvent, at time: Date, counting: Bool = true
+    ) {
         switch event.kind {
         case .question:
             guard session.endedAt == nil else { return }
@@ -116,6 +141,7 @@ public struct SessionStore: Equatable, Sendable {
             session.waitingReason = event.name == "PreToolUse"
                 ? .question(event.questions.first)
                 : .permission(tool: event.name == "PermissionRequest" ? event.detail : nil)
+            guard counting else { return }
             session.questionCount += 1
             session.questionTimes.append(time)
             if let question = event.questions.first { session.lastQuestion = question }
