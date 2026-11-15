@@ -124,6 +124,7 @@ public final class OrbFluid {
         }
         towers = [:]
         lingering = []
+        impacts = []
         for mark in marks {
             towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time))
         }
@@ -215,22 +216,28 @@ public final class OrbFluid {
                 push(at: drop.direction, strength: motion.raindropStrength, radius: OrbLook.raindropRadius)
             }
         }
-        // Each click is a short burst of pulses at one spot, each making its
-        // own ring. A burst starts on the first step after its click and
-        // keeps to the fluid's clock, so on Cel (stepped on twos) every
-        // pulse lands on a pose.
+        // Each click is a rock: the crater, its jet, then the rest of the
+        // ring train, all on the fluid's clock from the first step after the
+        // click, so on Cel (stepped on twos) each lands on a pose.
         for b in bursts.indices {
-            let start = bursts[b].start ?? t
+            let burst = bursts[b]
+            let start = burst.start ?? t
+            if burst.start == nil, motion.clickBodyWobble > 0 {
+                impacts.append(Impact(direction: simd_normalize(burst.impulse.direction), share: burst.impulse.share, time: t))
+            }
             bursts[b].start = start
-            for (k, weight) in OrbLook.clickPulses.enumerated() {
-                let at = start + Double(k) * motion.clickPulseGap
+            let size = Self.rockSize(burst.impulse.share)
+            let strength = motion.clickStrength * burst.impulse.share
+            for pulse in Self.rockPulses(gap: motion.clickPulseGap) {
+                let at = start + pulse.at
                 guard at > t - Double(dt) + 1e-9, at <= t + 1e-9 else { continue }
-                push(at: bursts[b].impulse.direction, strength: motion.clickStrength * bursts[b].impulse.share * weight,
-                     radius: OrbLook.clickRadius)
+                push(at: burst.impulse.direction, strength: strength * pulse.share,
+                     radius: OrbLook.clickRadius * size * pulse.radius)
             }
         }
-        let lastPulse = Double(OrbLook.clickPulses.count - 1) * motion.clickPulseGap
-        bursts.removeAll { $0.start.map { $0 + lastPulse <= t + 1e-9 } ?? false }
+        let last = Self.rockPulses(gap: motion.clickPulseGap).map(\.at).max() ?? 0
+        bursts.removeAll { $0.start.map { $0 + last <= t + 1e-9 } ?? false }
+        impacts.removeAll { t - $0.time > 6 * OrbLook.bodyWobbleDecay }
 
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
@@ -293,8 +300,12 @@ public final class OrbFluid {
                 weight *= Self.smoothstep(clear, clear * 1.4, a)
             }
             // However many clicks pile up on one spot, the surface there never
-            // moves faster than `pushMaxSpeed`, so the waves stay in hand.
-            speed[i] = max(speed[i] - strength * weight, min(speed[i], -OrbLook.pushMaxSpeed))
+            // moves faster than `pushMaxSpeed` either way, so the waves stay
+            // in hand.
+            let pushed = speed[i] - strength * weight
+            speed[i] = strength >= 0
+                ? max(pushed, min(speed[i], -OrbLook.pushMaxSpeed))
+                : min(pushed, max(speed[i], OrbLook.pushMaxSpeed))
         }
     }
 
@@ -312,10 +323,66 @@ public final class OrbFluid {
     }
     private var bursts: [Burst] = []
 
-    /// A click ripple: a burst of `OrbLook.clickPulses` pushes at
-    /// `impulse.direction`, the first on the next step, the rest
-    /// the theme's `clickPulseGap` apart. Pressure and the force-click boost (in
-    /// `impulse.share`) scale the whole burst.
+    /// Recent impacts, for the body's wobble.
+    struct Impact {
+        var direction: SIMD3<Float>
+        var share: Float
+        var time: Double
+    }
+    private var impacts: [Impact] = []
+
+    /// The whole body's squash just now, in object space: each recent impact
+    /// squashes it along the impact's axis (bulging round the middle, so it
+    /// keeps its volume), then it wobbles back. Identity for a theme without
+    /// `clickBodyWobble`, or with nothing recent.
+    public func bodySquash() -> simd_float3x3 {
+        guard let now = time, motion.clickBodyWobble > 0 else { return matrix_identity_float3x3 }
+        var out = simd_float3x3(0)
+        var total: Float = 0
+        for impact in impacts where now >= impact.time {
+            let age = now - impact.time
+            let swing = exp(-age / OrbLook.bodyWobbleDecay) * sin(2 * .pi * OrbLook.bodyWobbleRate * age)
+            let a = -motion.clickBodyWobble * impact.share * Float(swing)
+            let d = impact.direction
+            let axis = simd_float3x3(columns: (d * d.x, d * d.y, d * d.z))
+            out += a * (1.5 * axis - 0.5 * matrix_identity_float3x3)
+            total += abs(a)
+        }
+        if total > OrbLook.bodyWobbleMax { out *= OrbLook.bodyWobbleMax / total }
+        return matrix_identity_float3x3 + out
+    }
+
+    /// One push of a rock's impact: when (seconds after it), how hard (a
+    /// share of the crater's push; negative pushes up) and how wide (a share
+    /// of the crater's radius).
+    struct RockPulse: Equatable {
+        var at: Double
+        var share: Float
+        var radius: Float
+    }
+
+    /// A rock's pushes, in time order: the crater, the jet out of it, and
+    /// the rest of the ring train `gap` apart.
+    static func rockPulses(gap: Double) -> [RockPulse] {
+        var pulses = [RockPulse(at: 0, share: OrbLook.clickPulses[0], radius: 1),
+                      RockPulse(at: OrbLook.clickJetDelay, share: -OrbLook.clickJetShare, radius: OrbLook.clickJetRadius)]
+        for (k, share) in OrbLook.clickPulses.enumerated().dropFirst() {
+            pulses.append(RockPulse(at: Double(k) * gap, share: share, radius: 1))
+        }
+        return pulses.sorted { $0.at < $1.at }
+    }
+
+    /// How big a rock a press at `share` (of `clickStrength`) drops, as a
+    /// multiple of `clickRadius`: a pebble for the lightest touch, a big rock
+    /// for a force click.
+    static func rockSize(_ share: Float) -> Float {
+        min(max(share.squareRoot(), OrbLook.clickRockSizes.lowerBound), OrbLook.clickRockSizes.upperBound)
+    }
+
+    /// A click: a rock dropped at `impulse.direction` (see `rockPulses`),
+    /// its crater punched in on the next step. Pressure and the force-click
+    /// boost (in `impulse.share`) set the rock's size and weight, for the
+    /// whole impact.
     public func poke(_ impulse: ClickRipple.Impulse) {
         bursts.append(Burst(impulse: impulse, start: nil))
     }

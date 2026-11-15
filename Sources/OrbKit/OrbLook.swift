@@ -124,6 +124,9 @@ public enum OrbLook {
     public static let jellyWaveSpeed: Float = 0.38
     public static let jellyWaveDamping: Float = 0.3
     public static let jellyWaveStiffness: Float = 1.2
+    /// A rock dropped in the jelly squashes the whole gummy by this share of
+    /// its radius (per unit of the press's share), and it wobbles back.
+    public static let jellyClickWobble: Float = 0.04
 
     // MARK: Sea urchin theme (a risograph print, underwater)
 
@@ -390,20 +393,41 @@ public enum OrbLook {
     public static let raindropStrength: Float = 0.9
     /// Raindrops: the push's angular radius, in radians.
     public static let raindropRadius: Float = 0.05
-    /// Clicks: how hard a full-strength click's first pulse pushes, in core
-    /// radii per second.
+    /// Clicks are a rock dropped in a lake: a crater punched in, a jet
+    /// springing back up out of it, then a train of rings spreading far.
+    ///
+    /// How hard a firm press's crater punches in, in core radii per second.
     public static let clickStrength: Float = 2.4
-    /// Clicks: the push's angular radius, in radians: a palm, far wider than a drop.
+    /// The crater's angular radius for a firm press, in radians: twice a
+    /// fingertip's, far wider than a drop. Pressure sets the rock's size:
+    /// the radius goes with the square root of the press's share, from
+    /// `clickRockSizes.lowerBound` (a pebble) to `upperBound` (a force
+    /// click's big rock) times this.
     public static let clickRadius: Float = 0.16
-    /// Clicks: each click is a burst of pulses at the same spot, each sending
-    /// its own ring out; these are their strengths, as shares of the click's.
+    public static let clickRockSizes: ClosedRange<Float> = 0.55...1.4
+    /// The jet: as the crater fills, its middle springs back up past the
+    /// rest level into a short column, then falls back. It's an upward push
+    /// this long after the impact (whole animation steps, so it lands on a
+    /// Cel pose), this narrow (a share of the crater's radius) and this
+    /// strong (a share of the crater's push).
+    public static let clickJetDelay: Double = 4 / animationStepRate
+    public static let clickJetRadius: Float = 0.6
+    public static let clickJetShare: Float = 3
+    /// The ring train: the impact and two more pulses at the spot, each
+    /// sending out its own ring, with these strengths (shares of the
+    /// crater's), `clickPulseGap` apart.
     public static let clickPulses: [Float] = [1, 0.7, 0.5]
-    /// Clicks: seconds between a burst's pulses. The fluid's waves are slow
+    /// Seconds between the ring train's pulses. The fluid's waves are slow
     /// and soft (a pulse passes a point over about a second), so pulses much
     /// closer than this merge into one dent; a second apart, each leaves its
-    /// own ring. A whole number of animation steps, so on Cel each pulse
-    /// lands on a pose.
+    /// own ring. Whole animation steps, so on Cel each lands on a pose.
     public static let clickPulseGap: Double = 12 / animationStepRate
+    /// A body's wobble after an impact (themes with `clickBodyWobble`): its
+    /// frequency (Hz) and how fast it dies away (seconds, 1/e), and the most
+    /// squash however many pile up (a share of the radius).
+    public static let bodyWobbleRate: Double = 2.6
+    public static let bodyWobbleDecay: Double = 0.6
+    public static let bodyWobbleMax: Float = 0.1
     /// The fastest any push (a drop or a pile of clicks) leaves the surface
     /// moving, in core radii per second: rapid force clicks on one spot stack
     /// up to this and no further.

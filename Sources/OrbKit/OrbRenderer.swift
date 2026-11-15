@@ -231,6 +231,11 @@ public final class OrbRenderer {
             time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass))
         uniforms.style.w = breathShare(marks: drawnMarks)
+        // A body that wobbles on impact (Jelly) squashes before it spins:
+        // the pins ride along.
+        let squash = fluid.bodySquash()
+        uniforms.model = uniforms.model * simd_float4x4(columns: (
+            SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {
