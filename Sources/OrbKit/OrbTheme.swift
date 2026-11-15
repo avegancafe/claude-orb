@@ -56,11 +56,11 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public struct Urchin: Equatable, Sendable {
         public var paperLift: Float
         public var paperGrain: Float
-        /// Halftone cell, as a fraction of the view's height.
+        /// Halftone cell, as a fraction of the view's height where the orb
+        /// faces the viewer. The dots are printed on the orb and turn with it.
         public var dotCell: Float
         /// The smallest dot cell, in pixels.
         public var minDotPixels: Float
-        public var screenAngle: Float
         public var grain: Float
         public var causticStrength: Float
         public var causticScale: Float
@@ -238,7 +238,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         id: "urchin", name: "Sea Urchin", color: OrbLook.urchinColor, ambient: OrbLook.urchinAmbient,
         shading: .urchin(Urchin(
             paperLift: OrbLook.urchinPaperLift, paperGrain: OrbLook.urchinPaperGrain, dotCell: OrbLook.urchinDotCell, minDotPixels: OrbLook.urchinMinDotPixels,
-            screenAngle: OrbLook.urchinScreenAngle, grain: OrbLook.urchinGrain,
+            grain: OrbLook.urchinGrain,
             causticStrength: OrbLook.urchinCausticStrength, causticScale: OrbLook.urchinCausticScale,
             causticSpeed: OrbLook.urchinCausticSpeed, causticSharpness: OrbLook.urchinCausticSharpness,
             wrap: OrbLook.urchinWrap, fog: OrbLook.urchinFog, depthDarkening: OrbLook.urchinDepthDarkening,

@@ -33,12 +33,13 @@ struct Uniforms {
     //   C x wrap, y edge glow strength, z edge glow power, w core glow;
     //   D x glow lift, y sticker size, z sticker elongation, w sticker lift;
     //   E x outline breath, y breath rate, z boil rate, w boil share;
-    //   F x sparkle density, y sparkle cell (view heights), z sparkle lift,
-    //   w core glow power.
-    // Sea urchin (3): A x paper lift, y dot cell (of the view height), z screen
-    //   angle, w grain; B x caustic strength, y scale, z speed, w sharpness;
-    //   C x wrap, y fog, z depth darkening, w specular; D xy misregistration,
-    //   z ink gamma, w key line; E x smallest dot cell (pixels), y light level,
+    //   F x sparkle density, y sparkle cell (view heights, at the front of
+    //   the orb), z sparkle lift, w core glow power.
+    // Sea urchin (3): A x paper lift, y dot cell (view heights, at the front
+    //   of the orb), z unused, w grain; B x caustic strength, y scale, z speed,
+    //   w sharpness; C x wrap, y fog, z depth darkening, w specular; D xy
+    //   misregistration (which side the bare sliver shows), z ink gamma, w key
+    //   line; E x smallest dot cell (pixels), y light level,
     //   z bubble count, w bubble ring (share of radius); F x paper grain. Fragment buffer 2
     //   holds the bubbles: centre (xy, view heights from the top left) and
     //   radius (z).
@@ -70,6 +71,11 @@ struct Uniforms {
 struct VertexOut {
     float4 position [[position]];
     float3 normal;
+    // The surface point in object space (before the spin and tilt), where
+    // the stylized models print their patterns, so the patterns turn with
+    // the orb; and in the view's space (after them), where light falls.
+    float3 object;
+    float3 world;
 };
 
 // One vertex of the displaced surface, in object space.
@@ -171,6 +177,48 @@ static float styleNoise(float3 p) {
     return mix(a, b, u.z);
 }
 
+// Object units across one view height: the stylized models size their
+// patterns in view heights, as seen at the front of the orb.
+static float objectPerView(constant Uniforms &U) {
+    return 2.0 / U.projection[1][1];
+}
+
+// A grid of near-square cells printed on the orb: the sphere seen as a cube,
+// each face split into n × n cells at equal angles (so they barely grow
+// towards the corners). For rest-frame direction d, the face (0...5) and the
+// cell coordinate across it, 0...n. With n whole, a cell edge runs along
+// every cube edge, and a coordinate that is whole on one side is whole on the
+// other, so a pattern that is periodic per cell and symmetric in its two
+// axes meets itself across the seams.
+struct SphereCell {
+    float2 g;
+    float face;
+};
+
+static SphereCell sphereCell(float3 d, float n) {
+    float3 a = abs(d);
+    float2 uv;
+    float face;
+    if (a.x >= a.y && a.x >= a.z) { uv = d.yz / a.x; face = d.x > 0.0 ? 0.0 : 1.0; }
+    else if (a.y >= a.z) { uv = d.xz / a.y; face = d.y > 0.0 ? 2.0 : 3.0; }
+    else { uv = d.xy / a.z; face = d.z > 0.0 ? 4.0 : 5.0; }
+    float2 even = atan(uv) * (4.0 / M_PI_F);  // -1...1, equal angles
+    return { (even * 0.5 + 0.5) * n, face };
+}
+
+// Whole cells per cube face for cells `cell` object units across at the front.
+static float cellsPerFace(float cell) {
+    return max(1.0, round(0.5 * M_PI_F / max(cell, 1e-4)));
+}
+
+// How many cells (of n per face) one pixel spans at rest-frame direction d:
+// small facing the viewer, growing towards the silhouette. From d itself, so
+// it doesn't jump at the cube's seams as the cell coordinate does.
+static float cellsPerPixel(float3 d, float n) {
+    float step = max(length(dfdx(d)), length(dfdy(d)));  // radians per pixel, the steeper way
+    return step * n / (0.5 * M_PI_F);
+}
+
 // How much Jelly's outline swells at object-space point p: a slow breath
 // running round the silhouette, plus a boil held for a step at a time like
 // a hand-drawn line. 1 ± breath at most; 1 for every other model.
@@ -195,6 +243,8 @@ static VertexOut orbVertex(uint vid, const device SurfaceVertex *surface, consta
     float4 world = U.model * float4(v.position.xyz + extrude * v.normal.xyz, 1.0);
     out.position = U.projection * world;
     out.normal = (U.model * float4(v.normal.xyz, 0.0)).xyz;
+    out.object = v.position.xyz;
+    out.world = world.xyz;
     return out;
 }
 
@@ -258,7 +308,7 @@ static float3 celShade(float3 n, float3 base, constant Uniforms &U) {
 // posterized into a few soft bands of the one colour, the brightest lifted
 // towards white; a flat, near-white sticker highlight sits where the
 // surface faces the light, and a few sugar glints wink on the boil's steps.
-static float3 shadeJelly(float3 n, float3 base, float2 pixel, constant Uniforms &U) {
+static float3 shadeJelly(float3 n, float3 base, float3 object, constant Uniforms &U) {
     float3 l = normalize(U.lightDir.xyz);
     float facing = saturate(n.z);
     float thin = 1.0 - facing;
@@ -291,44 +341,57 @@ static float3 shadeJelly(float3 n, float3 base, float2 pixel, constant Uniforms 
     float sticker = max(step01(0.0, bean, 1.2), step01(0.0, dot2, 1.2)) * step(0.0, dot(n, h));
     colour = mix(colour, mix(base, float3(1.0), U.styleD.w), sticker);
 
-    // Sugar: in a few screen cells, a tiny glint at a random spot, picked
-    // afresh on each boil step.
-    float2 uv = pixel / max(U.style.y, 1.0);
-    float2 cell = uv / max(U.styleF.y, 1e-4);
-    float2 id = floor(cell);
+    // Sugar: in a few cells on the gummy's surface, a tiny glint at a random
+    // spot, picked afresh on each boil step. The glints ride the surface as
+    // it turns; the light doesn't move.
+    float3 dir = normalize(object);
+    float cells = cellsPerFace(U.styleF.y * objectPerView(U));
+    SphereCell sc = sphereCell(dir, cells);
+    float2 id = floor(sc.g);
+    float3 key = float3(id.x + 131.0 * sc.face, id.y, 0.0);
     float step = floor(U.style.x * U.styleE.z);
-    float pick = styleHash(float3(id, step * 1.37));
+    float pick = styleHash(key + float3(0.0, 0.0, step * 1.37));
     if (pick < U.styleF.x) {
-        float2 spot = 0.25 + 0.5 * float2(styleHash(float3(id, step + 11.0)), styleHash(float3(id, step + 23.0)));
-        float d = length(cell - id - spot);
-        // From the continuous cell coordinate: d itself jumps at cell borders.
-        float aa = max(length(fwidth(cell)) * 0.7, 1e-4);
+        float2 spot = 0.25 + 0.5 * float2(styleHash(key + float3(0.0, 0.0, step + 11.0)),
+                                          styleHash(key + float3(0.0, 0.0, step + 23.0)));
+        float d = length(sc.g - id - spot);
+        // Antialiased from the direction, not the cell coordinate, which jumps
+        // at cell borders and the cube's seams. Where the cells crowd into
+        // under a few pixels, near the silhouette, the glints fade rather
+        // than flicker.
+        float across = cellsPerPixel(dir, cells);
+        float aa = max(across * 0.7, 1e-4);
         float glint = 1.0 - smoothstep(0.16 - aa, 0.16 + aa, d);  // a glint's radius, in cells
+        glint *= 1.0 - smoothstep(0.35, 0.7, across);
         colour = mix(colour, mix(base, float3(1.0), U.styleF.z), glint);
     }
     return saturate(colour);
 }
 
 // Bright, thin lines where two drifting noise fields cross zero: the network
-// of light a wavy surface above focuses onto things below.
-static float caustics(float2 uv, constant Uniforms &U) {
+// of light a wavy surface above focuses onto things below. A field in the
+// water, stretched up and down along the light's fall, sampled where the
+// surface is (`world`, in view heights), so the light lands on the body as
+// it turns through it.
+static float caustics(float3 world, constant Uniforms &U) {
     float t = U.style.x * U.styleB.z;
-    float2 q = uv * U.styleB.y;
-    float a = styleNoise(float3(q + float2(0.31 * t, 0.17 * t), 0.4 * t));
-    float b = styleNoise(float3(q * 1.6 + float2(-0.23 * t, 0.29 * t) + 5.3, 0.3 * t + 2.0));
+    float3 q = world * U.styleB.y + float3(1.5, 1.5, 0.0);
+    float a = styleNoise(q + float3(0.31 * t, 0.4 * t, 0.17 * t));
+    float b = styleNoise(q * 1.6 + float3(-0.23 * t, 0.3 * t + 2.0, 0.29 * t) + 5.3);
     float ridge = 1.0 - abs(a + b - 1.0) * 2.0;
     return pow(saturate(ridge), U.styleB.w);
 }
 
-// Sea urchin: a one-ink risograph print. The underwater light (soft wrap, a
-// dim underside, caustics from above, haze lifting the far edges and a faint
-// highlight) sets how much ink each spot gets, and the ink goes down as
-// halftone dots on a screen fixed to the view, roughened by grain, on
-// paper that is the ink lifted towards white. A solid key line rings the
-// silhouette, and the ink sits a touch off register, leaving bare paper
-// down one side of it.
-static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms &U,
-                          constant float4 *bubbles) {
+// Sea urchin: a one-ink risograph print on the urchin itself. The underwater
+// light (soft wrap, a dim underside, caustics from above, haze lifting the
+// far edges and a faint highlight) stays put and sets how much ink each spot
+// gets; the ink goes down as halftone dots on a screen printed on the body,
+// roughened by grain, on paper (the ink lifted towards white) with a tooth
+// of its own. Dots and paper turn with the orb under the light. A solid key
+// line rings the silhouette, and the ink sits a touch off register, leaving
+// bare paper down one side of it.
+static float3 shadeUrchin(float3 n, float3 base, float2 pixel, float3 object, float3 world,
+                          constant Uniforms &U, constant float4 *bubbles) {
     float3 l = normalize(U.lightDir.xyz);
     float3 h = normalize(l + float3(0.0, 0.0, 1.0));
     float facing = saturate(n.z);
@@ -336,24 +399,31 @@ static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms
     float wrap = saturate((dot(n, l) + U.styleC.x) / (1.0 + U.styleC.x));
     float light = (ambient + (1.0 - ambient) * wrap) * U.styleE.y;
     light *= 1.0 - U.styleC.z * saturate(-n.y);
-    float2 uv = pixel / max(U.style.y, 1.0);  // view units: 1 across the height
-    light += U.styleB.x * caustics(uv, U) * saturate(0.4 + 0.6 * n.y);
+    float perView = objectPerView(U);
+    float2 uv = pixel / max(U.style.y, 1.0);  // view units: 1 across the height (for the bubbles)
+    light += U.styleB.x * caustics(world / perView, U) * saturate(0.4 + 0.6 * n.y);
     light += U.styleC.w * pow(saturate(dot(n, h)), 12.0);
     light = mix(light, 1.0, U.styleC.y * (1.0 - facing) * (1.0 - facing));
 
     // Halftone: ink where the coverage tops a dot-screen threshold, which
     // grows round dots from each cell's centre, through a checker at half
-    // coverage, to round holes.
+    // coverage, to round holes. The screen is a grid of cells on the sphere
+    // (`sphereCell`), in the rest frame: it turns with the orb and stretches
+    // up a tower. The threshold meets itself across the grid's seams.
     float coverage = pow(saturate(1.0 - light), U.styleD.z);
-    float cell = max(U.styleA.y, U.styleE.x / max(U.style.y, 1.0));
-    float2 d = (uv - U.styleD.xy) / cell;
-    float ca = cos(U.styleA.z), sa = sin(U.styleA.z);
-    float2 g = float2(ca * d.x - sa * d.y, sa * d.x + ca * d.y);
+    float3 dir = normalize(object);
+    float cells = cellsPerFace(max(U.styleA.y, U.styleE.x / max(U.style.y, 1.0)) * perView);
+    float2 g = sphereCell(dir, cells).g;
     float threshold = 0.5 - 0.25 * (cos(6.2831853 * g.x) + cos(6.2831853 * g.y));
-    threshold += U.styleA.w * (styleNoise(float3(g * 4.0, 0.0)) - 0.5);
+    threshold += U.styleA.w * (styleNoise(dir * (4.0 * cells / (0.5 * M_PI_F))) - 0.5);
     float edge = coverage - threshold;
-    float w = max(fwidth(edge), 1e-4);
+    // Eased over about a pixel and a half across, from the steepest slope:
+    // the dots shrink where the print turns away, so their edges stay crisp.
+    float w = max(0.7 * length(float2(dfdx(edge), dfdy(edge))), 1e-4);
     float ink = smoothstep(-w, w, edge);
+    // Towards the silhouette the cells crowd under a few pixels; there the
+    // dots give way to their flat mean tone instead of shimmering.
+    ink = mix(ink, coverage, smoothstep(0.4, 0.75, cellsPerPixel(dir, cells)));
 
     // Off register: a sliver of bare paper on the side the ink slid away from.
     float2 slide = length(U.styleD.xy) > 0.0 ? normalize(U.styleD.xy) : float2(0.0);
@@ -362,7 +432,12 @@ static float3 shadeUrchin(float3 n, float3 base, float2 pixel, constant Uniforms
     float key = smoothstep(U.styleD.w, U.styleD.w * 0.6, facing);
     ink = max(ink, key) * (1.0 - bare);
 
-    float tooth = styleNoise(float3(uv * 90.0, 3.0)) * 0.6 + styleNoise(float3(uv * 260.0, 7.0)) * 0.4;
+    // The paper's tooth is on the body too; its fine octave settles to its
+    // mean where it would fall under a pixel.
+    float3 q = dir / perView;
+    float fine = styleNoise(q * 260.0 + 7.0);
+    fine = mix(fine, 0.5, smoothstep(0.3, 0.7, length(fwidth(q * 260.0))));
+    float tooth = styleNoise(q * 90.0 + 3.0) * 0.6 + fine * 0.4;
     float3 paper = mix(base, float3(1.0), saturate(U.styleA.x + U.styleF.x * (2.0 * tooth - 1.0)));
     float3 colour = mix(paper, base, ink);
 
@@ -406,8 +481,8 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
 static float3 shade(VertexOut in, float3 base, constant Uniforms &U, constant float4 *bubbles) {
     switch (int(U.shading.x)) {
         case 1: return celShade(normalize(in.normal), base, U);
-        case 2: return shadeJelly(normalize(in.normal), base, in.position.xy, U);
-        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, U, bubbles);
+        case 2: return shadeJelly(normalize(in.normal), base, in.object, U);
+        case 3: return shadeUrchin(normalize(in.normal), base, in.position.xy, in.object, in.world, U, bubbles);
         default: return smoothShade(normalize(in.normal), base, U);
     }
 }
@@ -508,8 +583,11 @@ static VertexOut pinVertex(uint vid, uint iid, const device PinVertex *vertices,
     float3 n = t1 * localNormal.x + up * localNormal.y + t2 * localNormal.z;
 
     VertexOut out;
-    out.position = U.projection * (U.model * float4(p + extrude * n, 1.0));
+    float4 world = U.model * float4(p + extrude * n, 1.0);
+    out.position = U.projection * world;
     out.normal = (U.model * float4(n, 0.0)).xyz;
+    out.object = p;
+    out.world = world.xyz;
     return out;
 }
 

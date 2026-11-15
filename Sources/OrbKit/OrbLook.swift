@@ -110,7 +110,8 @@ public enum OrbLook {
     /// Sugar sparkle: a few tiny glints across the body, re-drawn on the
     /// boil's steps. Share of cells with a glint...
     public static let jellySparkleDensity: Float = 0.05
-    /// ...cell size (view heights)...
+    /// ...cell size (view heights, where the orb faces the viewer; the cells
+    /// are on the orb and turn with it)...
     public static let jellySparkleCell: Float = 0.02
     /// ...and how far a glint is lifted towards white.
     public static let jellySparkleLift: Float = 0.7
@@ -138,13 +139,13 @@ public enum OrbLook {
     /// Paper grain: the lift wanders by up to this much either way, a fibrous
     /// tooth under the ink.
     public static let urchinPaperGrain: Float = 0.05
-    /// Halftone cell size, as a fraction of the view's height.
+    /// Halftone cell size, as a fraction of the view's height, where the orb
+    /// faces the viewer. The screen is printed on the orb (a grid of cells on
+    /// the sphere), so it turns with it and has no angle of its own.
     public static let urchinDotCell: Float = 0.018
     /// ...but never smaller than this many pixels, so the dots stay crisp
     /// on a small, non-retina orb.
     public static let urchinMinDotPixels: Float = 6
-    /// The screen's angle, in radians (a riso screen sits off the axes).
-    public static let urchinScreenAngle: Float = 0.3927
     /// Ink grain: how much the dots' edges are roughened, 0...1.
     public static let urchinGrain: Float = 0.12
     /// How much the caustics brighten the body.

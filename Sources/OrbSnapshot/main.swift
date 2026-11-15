@@ -21,6 +21,10 @@
 // `--scenario rain` renders 0.35 s after the latest raindrop to land on the
 // side facing the viewer (so the frame's time moves to then); `--scenario
 // click` presses the middle of the ball firmly 0.2 s before the frame.
+//
+// `--spin 20` turns the orb 20° further than its time would, with everything
+// else (the fluid, the shimmer) held at that time: two renders a few degrees
+// apart show what turns with the orb and what stays with the light.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -39,6 +43,11 @@ if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
 var scenario: String?
 if let i = rest.firstIndex(of: "--scenario"), i + 1 < rest.count {
     scenario = rest[i + 1]
+    rest.removeSubrange(i...(i + 1))
+}
+var extraSpin: Float = 0
+if let i = rest.firstIndex(of: "--spin"), i + 1 < rest.count {
+    extraSpin = Float(rest[i + 1]) ?? 0
     rest.removeSubrange(i...(i + 1))
 }
 guard let theme = OrbTheme.named(themeID) else {
@@ -74,7 +83,8 @@ default:
     FileHandle.standardError.write("unknown scenario \(scenario!); towers, snapback, rain or click\n".data(using: .utf8)!)
     exit(2)
 }
-let texture = try renderer.renderOffscreen(width: side, height: side, time: frameTime)
+let spinTime = frameTime + Double(extraSpin * .pi / 180 / theme.motion.rotationSpeed)
+let texture = try renderer.renderOffscreen(width: side, height: side, time: frameTime, spinTime: spinTime)
 
 var bytes = [UInt8](repeating: 0, count: side * side * 4)
 texture.getBytes(&bytes, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
@@ -97,7 +107,7 @@ guard CGImageDestinationFinalize(destination) else {
     FileHandle.standardError.write("could not write \(outPath)\n".data(using: .utf8)!)
     exit(1)
 }
-print("wrote \(outPath) (\(side)x\(side), t=\(time)s, \(theme.name))")
+print("wrote \(outPath) (\(side)x\(side), t=\(time)s, \(theme.name)\(extraSpin != 0 ? ", spun \(extraSpin)°" : ""))")
 
 if args.count > 4, let frames = Int(args[4]), frames > 0 {
     let color = MTLTextureDescriptor.texture2DDescriptor(

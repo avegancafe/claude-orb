@@ -490,7 +490,7 @@ extension OrbUniforms {
             u.styleF = [j.sparkleDensity, j.sparkleCell, j.sparkleLift, j.corePower]
         case .urchin(let r):
             u.shading = [ShadingModel.urchin.rawValue, 0, 0, 0]
-            u.styleA = [r.paperLift, r.dotCell, r.screenAngle, r.grain]
+            u.styleA = [r.paperLift, r.dotCell, 0, r.grain]
             u.styleB = [r.causticStrength, r.causticScale, r.causticSpeed, r.causticSharpness]
             u.styleC = [r.wrap, r.fog, r.depthDarkening, r.specularStrength]
             u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
