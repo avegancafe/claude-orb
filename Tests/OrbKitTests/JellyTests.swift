@@ -40,10 +40,10 @@ struct JellyChunkTests {
         }
     }
 
-    @Test func theyStayInsideThroughALongRunOfSpinsClicksAndTrembles() {
+    @Test func theyStayInsideThroughALongRunOfSpinsAndClicks() {
         // Two minutes of the worst the body does, all at once: violent turns
         // that jump direction, the biggest click squash wobbling about a
-        // changing axis, a full tremble, waves at their highest, and a force
+        // changing axis, waves at their highest, and a force
         // click every 0.4 s.
         var chunks = JellyChunks()
         var rng = SplitMix64(seed: 42)
@@ -69,12 +69,8 @@ struct JellyChunkTests {
             let swing = OrbLook.bodyWobbleMax * Float(sin(2 * .pi * OrbLook.bodyWobbleRate * t))
             let a = simd_float3x3(columns: (squashAxis * squashAxis.x, squashAxis * squashAxis.y, squashAxis * squashAxis.z))
             let squash = matrix_identity_float3x3 + swing * (1.5 * a - 0.5 * matrix_identity_float3x3)
-            var tremble = Anticipation.Style.jelly
-            tremble.amplitude *= OrbLook.anticipationMaxLevel
-            let shake = SIMD3<Float>(Float(sin(t * 41)), Float(cos(t * 37)), Float(sin(t * 29))) * tremble.amplitude
-            var model = simd_float4x4(orientation) * simd_float4x4(columns: (
+            let model = simd_float4x4(orientation) * simd_float4x4(columns: (
                 SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
-            model.columns.3 = SIMD4(shake, 1)
             let wave = OrbLook.waveMaxHeight * Float(sin(t * 7))
             chunks.advance(to: t, model: model, waveHeight: { _ in wave }, impacts: impacts)
             impacts.removeAll { t - $0.time > 1 }

@@ -198,8 +198,8 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public var framesPerSecond: Int
     /// How wide towers are, as a multiple of `OrbLook.towerWidth`.
     public var towerWidthScale: Float = 1
-    /// How the whole body trembles while a session waits (`Anticipation`).
-    public var anticipation: Anticipation.Style = .standard
+    /// How the fluid bristles while a session waits (`Bristle`).
+    public var bristle: Bristle.Style = .ferrofluid
 
     /// The ink outline's thickness at its widest, 0 for a theme without one.
     public var outlineWidth: Float {
@@ -227,7 +227,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         shading: .smooth(Smooth(
             roughness: OrbLook.navyRoughness, specularStrength: OrbLook.navySpecularStrength,
             rimColor: OrbLook.navyRimColor, rimStrength: OrbLook.navyRimStrength, rimPower: OrbLook.navyRimPower)),
-        motion: .navy, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
+        motion: .navy, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond, bristle: .navy)
 
     /// The same orange fluid, cel-shaded and animated on twos.
     public static let cel = OrbTheme(
@@ -240,14 +240,15 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             outlineTone: OrbLook.outlineTone, interiorLineThreshold: OrbLook.interiorLineThreshold,
             interiorLineWidth: OrbLook.interiorLineWidth, interiorLineFade: OrbLook.interiorLineFade,
             edgeSoftness: OrbLook.celEdgeSoftness)),
-        motion: .cel, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond)
+        motion: .cel, stepRate: OrbLook.animationStepRate, framesPerSecond: OrbLook.celFramesPerSecond,
+        bristle: .cel)
 
     /// See-through red jello with a few chunks of firmer gelatin hanging in
     /// it, over soft, jiggly physics. No ink: its edges are clear and bright.
     public static let jelly = OrbTheme(
         id: "jelly", name: "Jelly", color: OrbLook.jellyColor, ambient: OrbLook.jellyAmbient,
         shading: .jelly(Jelly()),
-        motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond, anticipation: .jelly)
+        motion: .jelly, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond, bristle: .jelly)
 
     /// Whether the body lets the desktop show through (alpha below 1 inside
     /// the silhouette). Hit-testing never looks at alpha: the ball's disc
@@ -277,7 +278,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
                 growth: OrbLook.urchinBubbleGrowth, minFacing: OrbLook.urchinBubbleMinFacing),
             bubbleRing: OrbLook.urchinBubbleRing)),
         motion: .urchin, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond,
-        towerWidthScale: OrbLook.urchinSpineWidthScale, anticipation: .urchin)
+        towerWidthScale: OrbLook.urchinSpineWidthScale, bristle: .urchin)
 
     /// Every theme, in menu order.
     public static let all: [OrbTheme] = [.ferrofluid, .cel, .navy, .jelly, .urchin]

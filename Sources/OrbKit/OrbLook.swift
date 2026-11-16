@@ -191,7 +191,7 @@ public enum OrbLook {
     public static let jellyChunkTumble: Float = 0.12
     /// A chunk hangs on a spring to where the body would carry it (ω,
     /// radians per second; ζ), so it lags the body's moves (the spin, a
-    /// drag, a click's squash, anticipation's tremble), sways, and settles.
+    /// drag, a click's squash), sways, and settles.
     public static let jellyChunkFrequency: Float = 6
     public static let jellyChunkDamping: Float = 0.2
     /// A click shoves every chunk away from where the rock lands (core
@@ -546,16 +546,8 @@ public enum OrbLook {
     /// radians: they move only the bare surface, never a tower or valley.
     public static let markClearance: Float = 0.36
 
-    // MARK: Anticipation (the whole orb trembling while a session waits)
+    // MARK: Anticipation (the fluid bristling while a session waits)
 
-    /// The jitter at full strength, as a share of the orb's radius.
-    public static let anticipationAmplitude: Float = 0.012
-    /// How fast it jitters, in Hz (smooth noise at this rate, not a sine).
-    public static let anticipationRate: Float = 11
-    /// The micro-turn at full strength, in radians (about 0.6°).
-    public static let anticipationRotation: Float = 0.011
-    /// A faint squash at full strength, a share of the radius.
-    public static let anticipationSquash: Float = 0.006
     /// Strength grows by this for each waiting session past the first...
     public static let anticipationPerSession: Float = 0.15
     /// ...and by up to this as the longest wait reaches `anticipationFullWait`
@@ -564,10 +556,45 @@ public enum OrbLook {
     public static let anticipationFullWait: Double = 300
     /// ...but never past this (1 is one session that has just started waiting).
     public static let anticipationMaxLevel: Float = 1.6
-    /// Easing time constants (seconds): in over about a second (to 95% in
-    /// three of these), out a little slower.
-    public static let anticipationEaseIn: Double = 0.33
-    public static let anticipationEaseOut: Double = 0.5
+    /// Easing time constants (seconds): the spikes pop up (95% in three of
+    /// these, so within 0.3 s) and sink back slower.
+    public static let anticipationEaseIn: Double = 0.1
+    public static let anticipationEaseOut: Double = 0.45
+
+    /// Bristling: spike sites, one per cell of a cube-sphere grid this many
+    /// radians across, jittered inside it (a cellular field fixed to the orb).
+    public static let bristleCell: Float = 0.075
+    /// A spike's height at level 1, as a share of the core radius (a
+    /// tower stands several times taller)...
+    public static let bristleHeight: Float = 0.07
+    /// ...and its base radius, in object units.
+    public static let bristleRadius: Float = 0.03
+    /// Sites get a size each between this share and 1.
+    public static let bristleMinSize: Float = 0.55
+    /// The share of a spike's height that twitches; the rest stands steady.
+    public static let bristleTwitch: Float = 0.6
+    /// How fast spikes twitch: each mixes two stepped noises, a quick one
+    /// at a rate of its own in this range (Hz)...
+    public static let bristleQuickRate: ClosedRange<Float> = 6...12
+    /// ...and a slower one in this range.
+    public static let bristleSlowRate: ClosedRange<Float> = 2.5...5
+    /// The share of each step a twitch takes to reach its new height (the
+    /// rest it holds): small is a snap, near 1 a smooth sway.
+    public static let bristleSnap: Float = 0.3
+    /// The flare's power: the profile is (1 - r)^power, so above 1 the base
+    /// meets the fluid tangentially and the tip ends in a sharp point.
+    public static let bristlePower: Float = 2.2
+    /// Spikes stay clear of marks: none within this of a tower's foot (in
+    /// tower widths) or a fresh valley (radians), fading in over the next
+    /// `bristleClearFade` radians.
+    public static let bristleTowerClear: Float = 1.35
+    public static let bristleValleyClear: Float = 0.34
+    public static let bristleClearFade: Float = 0.1
+    /// How much of the sites stand at level 1 (the rest join as the level
+    /// grows, all of them at `anticipationMaxLevel`).
+    public static let bristleCoverage: Float = 0.65
+    /// Cel: the ink round each spike, in object units.
+    public static let bristleCelInk: Float = 0.006
 
     // MARK: Turning the orb by hand (OrbSpin)
 

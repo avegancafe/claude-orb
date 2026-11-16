@@ -28,9 +28,9 @@
 - **Done**: the session has finished its turn but is still open. Its tower keeps standing, quietly, with only a gentle flutter.
 - **Ended**: the session is closed, or its process has gone away. Its tower snaps back, and its valley lies still.
 
-**Anticipation**: a slight, restless trembling of the whole orb while any session is waiting on the user, as if it can't wait for an answer. It grows a little with the number of waiting sessions and how long they've waited, and settles once nobody is waiting.
+**Anticipation**: the fluid bristling while any session is waiting on the user, as if it can't wait for an answer. Tons of tiny, sharp spikes pop up out of the surface all over the orb and jitter, each twitching up and down on its own restless rhythm. They turn with the orb, stay well clear of towers, pins and valleys, and are far smaller than any tower. More waiting sessions and longer waits make them taller and denser, up to a limit. They pop up within a moment of a session starting to wait and sink back into smooth fluid once nobody is waiting. The orb itself never shakes. Each theme bristles in its own way, always in its own body colour: Cel's spikes snap between poses and are inked, Jelly's are soft round nubs that wobble, Sea Urchin's are fine needles printed in solid ink, and Ferrofluid's and J2 Navy's are sharp and metallic.
 
-**Chunk**: one of the few solid pieces of firmer gelatin hanging inside the Jelly theme's see-through body. Chunks ride along as the orb turns, drift slowly and lag its moves like masses on springs, swaying after a click, a drag or a tremble and then settling. They are the body's own colour, only denser, and never poke out of the surface. They mean nothing about any session.
+**Chunk**: one of the few solid pieces of firmer gelatin hanging inside the Jelly theme's see-through body. Chunks ride along as the orb turns, drift slowly and lag its moves like masses on springs, swaying after a click or a drag and then settling. They are the body's own colour, only denser, and never poke out of the surface. They mean nothing about any session.
 
 **Pin**: a small Anthropic-red marker at the tip of a waiting session's tower. It's the only element that isn't the theme's body colour.
 

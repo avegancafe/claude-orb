@@ -108,6 +108,33 @@ public enum OrbMesh {
     }
 }
 
+extension OrbMesh {
+    /// One bristling spike, as parameters the shader shapes per theme: three
+    /// floats per vertex, the direction round it (cos, sin) and the share of
+    /// the way out from the tip (0) to the rim (1). Rings bunch towards the
+    /// tip and the rim, where the profile bends most.
+    public static func spike(segments: Int = 12, rings: Int = 7) -> (vertices: [Float], indices: [UInt32]) {
+        var vertices: [Float] = []
+        var indices: [UInt32] = []
+        for r in 0...rings {
+            let x = Float(r) / Float(rings)
+            let share = 0.5 - 0.5 * cos(x * .pi)
+            for i in 0...segments {
+                let a = Float(i) / Float(segments) * 2 * .pi
+                vertices += [cos(a), sin(a), share]
+            }
+        }
+        let row = UInt32(segments + 1)
+        for r in 0..<UInt32(rings) {
+            for i in 0..<UInt32(segments) {
+                let a = r * row + i, b = a + row
+                indices += [a, b, a + 1, a + 1, b, b + 1]
+            }
+        }
+        return (vertices, indices)
+    }
+}
+
 /// Tiny deterministic PRNG, so random-looking motion is the same every run.
 struct SplitMix64 {
     private var state: UInt64

@@ -62,6 +62,11 @@ struct Uniforms {
 // Buffer 3 ("marks") holds two entries per mark: anchor (xyz) and tower
 // height (w); tower tip direction (xyz) and valley mound height (w).
 //
+// Buffer 4 ("spikes") holds one entry per bristling spike: the render-mesh
+// point it stands on (x), its height (y) and base radius (z); buffer 7
+// ("spikeShape") the theme's profile: x the flare's power, y roundness
+// (0 pointed, 1 a dome), z the ink width round each spike.
+//
 // Buffer 5 ("pins") holds one entry per pin:
 // anchor (xyz) and the stem's base along it (w). Buffer 6 ("surface") holds
 // the displaced surface, worked out once a frame by `orb_radius` and
@@ -576,6 +581,14 @@ static float3 pinShade(VertexOut in, constant Uniforms &U) {
     return saturate(diffuse + spec);
 }
 
+// Spikes are the body's own fluid, shaded as it is; but Sea urchin prints
+// them as solid ink strokes: each is too fine for a halftone dot of its own,
+// which would flicker between ink and paper as it twitched.
+static float4 spikeShade(VertexOut in, constant Uniforms &U, constant float4 *bubbles, constant float4 *jelly) {
+    if (int(U.shading.x) == 3) { return float4(U.color.rgb, 1.0); }
+    return shade(in, U.color.rgb, U, bubbles, jelly);
+}
+
 #if ORB_FETCH
 // Solids write their colour and, to attachment 1, their depth.
 struct SolidOut {
@@ -591,6 +604,11 @@ fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [
 
 fragment SolidOut pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
     return { float4(pinShade(in, U), 1.0), in.position.z };
+}
+
+fragment SolidOut spike_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                                 constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
+    return { spikeShade(in, U, bubbles, jelly), in.position.z };
 }
 
 // The outer outline only where nothing solid was drawn: round the silhouette.
@@ -623,6 +641,11 @@ fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[b
 
 fragment float4 pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
     return float4(pinShade(in, U), 1.0);
+}
+
+fragment float4 spike_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
+                               constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
+    return spikeShade(in, U, bubbles, jelly);
 }
 
 fragment float4 outline_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
@@ -669,6 +692,74 @@ vertex VertexOut pin_vertex(uint vid [[vertex_id]],
                             constant Uniforms &U [[buffer(1)]],
                             constant float4 *pins [[buffer(5)]]) {
     return pinVertex(vid, iid, vertices, U, pins, 0.0);
+}
+
+// Bristling spikes: each stands on a point of the displaced surface, along
+// its normal, so it rides the waves and its flared base meets the fluid
+// tangentially. The profile, by the share of the way out from the tip (0) to
+// the rim (1): (1 - s)^power for a point, (1 - s²)² for a dome; the rim sits
+// a hair below the surface so no seam shows.
+struct SpikeVertex {
+    packed_float3 param;  // cos and sin round the spike, share out from the tip
+};
+
+static VertexOut spikeVertex(uint vid, uint iid, const device SpikeVertex *vertices, constant Uniforms &U,
+                             const device float4 *spikes, const device SurfaceVertex *surface,
+                             constant float4 &shape, float extrude) {
+    float4 spike = spikes[iid];
+    SurfaceVertex foot = surface[uint(spike.x)];
+    float3 up = normalize(foot.normal.xyz);
+    float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    float3 t1 = normalize(cross(up, helper));
+    float3 t2 = cross(up, t1);
+    float3 param = float3(vertices[vid].param);
+    float s = param.z;
+    float power = max(shape.x, 1.0);
+    float pointed = pow(1.0 - s, power);
+    float pointedSlope = -power * pow(max(1.0 - s, 1e-4), power - 1.0);
+    float dome = (1.0 - s * s) * (1.0 - s * s);
+    float domeSlope = -4.0 * s * (1.0 - s * s);
+    float h = mix(pointed, dome, shape.y);
+    float slope = mix(pointedSlope, domeSlope, shape.y);
+    float height = spike.y, radius = spike.z;
+    float rise = height * slope / max(radius, 1e-5);  // dy / d(distance out)
+    float3 across = t1 * param.x + t2 * param.y;
+    float3 p = foot.position.xyz + up * (height * h - 0.002) + across * (s * radius);
+    float3 n = normalize(up - across * rise);
+
+    // The ink hull swells sideways (and a little over the tip), never along
+    // the normals: offset that far, the flare's tight bend would fold over
+    // and ink the spike's face. The rim stays buried.
+    float3 hull = extrude * (across + up * (0.6 * (1.0 - s)));
+
+    VertexOut out;
+    float4 world = U.model * float4(p + hull, 1.0);
+    out.position = U.projection * world;
+    out.normal = (U.model * float4(n, 0.0)).xyz;
+    out.object = p;
+    out.world = world.xyz;
+    return out;
+}
+
+vertex VertexOut spike_vertex(uint vid [[vertex_id]],
+                              uint iid [[instance_id]],
+                              const device SpikeVertex *vertices [[buffer(0)]],
+                              constant Uniforms &U [[buffer(1)]],
+                              const device float4 *spikes [[buffer(4)]],
+                              const device SurfaceVertex *surface [[buffer(6)]],
+                              constant float4 &shape [[buffer(7)]]) {
+    return spikeVertex(vid, iid, vertices, U, spikes, surface, shape, 0.0);
+}
+
+// Ink round each spike (Cel): its hull, pushed out along its normals.
+vertex VertexOut spike_outline_vertex(uint vid [[vertex_id]],
+                                      uint iid [[instance_id]],
+                                      const device SpikeVertex *vertices [[buffer(0)]],
+                                      constant Uniforms &U [[buffer(1)]],
+                                      const device float4 *spikes [[buffer(4)]],
+                                      const device SurfaceVertex *surface [[buffer(6)]],
+                                      constant float4 &shape [[buffer(7)]]) {
+    return spikeVertex(vid, iid, vertices, U, spikes, surface, shape, shape.z);
 }
 
 vertex VertexOut pin_outline_vertex(uint vid [[vertex_id]],
