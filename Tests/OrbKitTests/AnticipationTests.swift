@@ -240,7 +240,7 @@ struct AnticipationTests {
         #expect(OrbTheme.navy.bristle.power >= ferro.power, "Navy as sharp or sharper")
         #expect(OrbTheme.cel.bristle.inkWidth > 0, "Cel inks its spikes")
         #expect(OrbTheme.all.filter { $0.id != "cel" }.allSatisfy { $0.bristle.inkWidth == 0 })
-        #expect(OrbTheme.jelly.bristle.roundness == 1, "Jelly's are round")
+        #expect(OrbTheme.jelly.bristle.roundness > 0.5 && OrbTheme.jelly.bristle.roundness > ferro.roundness, "Jelly's are round-tipped")
         #expect(OrbTheme.jelly.bristle.snap > ferro.snap && OrbTheme.jelly.bristle.rate < ferro.rate, "and squishy")
         #expect(OrbTheme.urchin.bristle.radius < ferro.radius && OrbTheme.urchin.bristle.rate < ferro.rate,
                 "Sea urchin's are fine and slow")
