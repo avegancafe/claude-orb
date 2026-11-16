@@ -87,11 +87,11 @@ public struct Bristle: Sendable {
             cell: OrbLook.bristleCell * 1.25, height: OrbLook.bristleHeight * 1.1, radius: OrbLook.bristleRadius * 1.3,
             snap: 0.1, power: 1.8, inkWidth: OrbLook.bristleCelInk)
 
-        /// Jelly: squishy, round-tipped nubs that wobble rather than snap,
+        /// Jelly: squishy, round-tipped spikes that wobble rather than snap,
         /// and drift along lazily.
         public static let jelly = Style(
-            cell: OrbLook.bristleCell * 1.2, height: OrbLook.bristleHeight * 0.65, radius: OrbLook.bristleRadius * 1.7,
-            twitch: 0.7, rate: 0.55, snap: 0.95, power: 2, roundness: 1,
+            cell: OrbLook.bristleCell * 1.15, height: OrbLook.bristleHeight * 1.6, radius: OrbLook.bristleRadius * 1.6,
+            twitch: 0.7, rate: 0.55, snap: 0.95, power: 2.2, roundness: 0.55,
             swarm: OrbLook.bristleSwarm * 0.5, drift: OrbLook.bristleFieldDrift * 0.6)
 
         /// Sea urchin: fine, straight needles (finer than its spines), slow
