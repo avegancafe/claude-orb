@@ -284,10 +284,11 @@ public final class OrbRenderer {
         // Anticipation: while a session waits the fluid bristles, on the
         // marks' clock, so it's on twos in Cel.
         anticipation.advance(to: wallTime ?? time, marks: drawnMarks)
-        let spikes = bristle.instances(
+        bristle.advance(to: wallTime ?? time, level: anticipation.level)
+        let spikes = Bristle.shaderData(bristle.spikes(
             level: anticipation.level, time: wallTime ?? time, marks: drawnMarks,
-            towerWidth: OrbLook.towerWidth * theme.towerWidthScale, heights: heights)
-        spikeCount = spikes.count
+            towerWidth: OrbLook.towerWidth * theme.towerWidthScale, heights: heights))
+        spikeCount = spikes.count / 2
         var jellyData = jellyShaderData(at: wallTime ?? time, model: uniforms.model)
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
@@ -375,7 +376,7 @@ public final class OrbRenderer {
             encoder.setVertexBytes(&spikeShape, length: MemoryLayout<SIMD4<Float>>.stride, index: 7)
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: spikeIndexCount, indexType: .uint32,
-                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikes.count)
+                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikeCount)
         }
 
         // Pins: their own solid geometry, drawn into the same depth buffer so
@@ -416,7 +417,7 @@ public final class OrbRenderer {
             encoder.setVertexBytes(&spikeShape, length: MemoryLayout<SIMD4<Float>>.stride, index: 7)
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: spikeIndexCount, indexType: .uint32,
-                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikes.count)
+                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikeCount)
         }
         if !pins.isEmpty {
             encoder.setRenderPipelineState(pinOutlinePipeline)

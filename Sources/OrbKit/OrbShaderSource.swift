@@ -62,8 +62,9 @@ struct Uniforms {
 // Buffer 3 ("marks") holds two entries per mark: anchor (xyz) and tower
 // height (w); tower tip direction (xyz) and valley mound height (w).
 //
-// Buffer 4 ("spikes") holds one entry per bristling spike: the render-mesh
-// point it stands on (x), its height (y) and base radius (z); buffer 7
+// Buffer 4 ("spikes") holds two entries per bristling spike: where it
+// stands (xyz, a rest-frame direction) and its height (w); the render-mesh
+// point nearest it (x) and its base radius (y). Buffer 7
 // ("spikeShape") the theme's profile: x the flare's power, y roundness
 // (0 pointed, 1 a dome), z the ink width round each spike.
 //
@@ -694,8 +695,8 @@ vertex VertexOut pin_vertex(uint vid [[vertex_id]],
     return pinVertex(vid, iid, vertices, U, pins, 0.0);
 }
 
-// Bristling spikes: each stands on a point of the displaced surface, along
-// its normal, so it rides the waves and its flared base meets the fluid
+// Bristling spikes: each stands on the displaced surface, along its normal,
+// so it rides the waves and its flared base meets the fluid
 // tangentially. The profile, by the share of the way out from the tip (0) to
 // the rim (1): (1 - s)^power for a point, (1 - s²)² for a dome; the rim sits
 // a hair below the surface so no seam shows.
@@ -706,9 +707,15 @@ struct SpikeVertex {
 static VertexOut spikeVertex(uint vid, uint iid, const device SpikeVertex *vertices, constant Uniforms &U,
                              const device float4 *spikes, const device SurfaceVertex *surface,
                              constant float4 &shape, float extrude) {
-    float4 spike = spikes[iid];
-    SurfaceVertex foot = surface[uint(spike.x)];
-    float3 up = normalize(foot.normal.xyz);
+    float4 spike = spikes[2 * iid];
+    float4 more = spikes[2 * iid + 1];
+    SurfaceVertex foot = surface[uint(more.x)];
+    // At the nearest mesh point's height and slope, carried over to where
+    // the spike is (a hair off it as it swarms).
+    float r = length(foot.position.xyz);
+    float3 dir = normalize(spike.xyz);
+    float3 base = dir * r;
+    float3 up = normalize(foot.normal.xyz + dir - foot.position.xyz / max(r, 1e-4));
     float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 t1 = normalize(cross(up, helper));
     float3 t2 = cross(up, t1);
@@ -721,10 +728,10 @@ static VertexOut spikeVertex(uint vid, uint iid, const device SpikeVertex *verti
     float domeSlope = -4.0 * s * (1.0 - s * s);
     float h = mix(pointed, dome, shape.y);
     float slope = mix(pointedSlope, domeSlope, shape.y);
-    float height = spike.y, radius = spike.z;
+    float height = spike.w, radius = more.y;
     float rise = height * slope / max(radius, 1e-5);  // dy / d(distance out)
     float3 across = t1 * param.x + t2 * param.y;
-    float3 p = foot.position.xyz + up * (height * h - 0.002) + across * (s * radius);
+    float3 p = base + up * (height * h - 0.002) + across * (s * radius);
     float3 n = normalize(up - across * rise);
 
     // The ink hull swells sideways (and a little over the tip), never along
