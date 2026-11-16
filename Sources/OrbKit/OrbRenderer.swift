@@ -57,6 +57,13 @@ public final class OrbRenderer {
     private let outlinePipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState?
     private let pinOutlinePipeline: MTLRenderPipelineState
+    private let spikePipeline: MTLRenderPipelineState
+    private let spikeOutlinePipeline: MTLRenderPipelineState
+    private let spikeVertexBuffer: MTLBuffer
+    private let spikeIndexBuffer: MTLBuffer
+    private let spikeIndexCount: Int
+    /// The render mesh's unit points, for placing spike sites.
+    private let meshPositions: [SIMD3<Float>]
     private let pinVertexBuffer: MTLBuffer
     private let pinIndexBuffer: MTLBuffer
     private let pinIndexCount: Int
@@ -88,13 +95,18 @@ public final class OrbRenderer {
         didSet {
             fluid.motion = theme.motion
             chunks = JellyChunks(style: Self.chunkStyle(theme))
+            if theme.bristle != oldValue.bristle { bristle = Bristle(style: theme.bristle, positions: meshPositions) }
         }
     }
     /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
-    /// The whole orb's trembling while a session waits.
+    /// How strongly the fluid bristles while a session waits.
     public private(set) var anticipation = Anticipation()
+    /// The spike sites for this theme.
+    public private(set) var bristle: Bristle
+    /// How many spikes the last frame drew (0 with nobody waiting).
+    public private(set) var spikeCount = 0
     /// Where the user has turned the orb, on top of its automatic spin (view
     /// space; see `OrbSpin`).
     public var rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
@@ -164,6 +176,8 @@ public final class OrbRenderer {
         linePipeline = fetch
             ? try make("Interior lines", "orb_line_vertex", "line_fragment", writesDepthColour: false) : nil
         pinOutlinePipeline = try make("Pin outlines", "pin_outline_vertex", "ink_fragment", writesDepthColour: false)
+        spikePipeline = try make("Spikes", "spike_vertex", "spike_fragment", writesDepthColour: true)
+        spikeOutlinePipeline = try make("Spike ink", "spike_outline_vertex", "ink_fragment", writesDepthColour: false)
 
         let depthDescriptor = MTLDepthStencilDescriptor()
         depthDescriptor.depthCompareFunction = .less
@@ -175,6 +189,8 @@ public final class OrbRenderer {
 
         let levels = OrbMesh.icosphereLevels(subdivisions: OrbLook.meshSubdivisions)
         let positions = levels.positions
+        meshPositions = positions
+        bristle = Bristle(style: theme.bristle, positions: positions)
         let indices = levels.indices[OrbLook.meshSubdivisions]
         // packed_float3 on the GPU side: three tightly packed floats per vertex.
         let packed = positions.flatMap { [$0.x, $0.y, $0.z] }
@@ -223,6 +239,16 @@ public final class OrbRenderer {
         self.pinIndexBuffer = pinIndexBuffer
         pinIndexCount = pin.indices.count
 
+        let spike = OrbMesh.spike()
+        guard
+            let spikeVertexBuffer = device.makeBuffer(
+                bytes: spike.vertices, length: spike.vertices.count * MemoryLayout<Float>.stride),
+            let spikeIndexBuffer = device.makeBuffer(
+                bytes: spike.indices, length: spike.indices.count * MemoryLayout<UInt32>.stride)
+        else { throw OrbRendererError.resourceCreationFailed("spike buffers") }
+        self.spikeVertexBuffer = spikeVertexBuffer
+        self.spikeIndexBuffer = spikeIndexBuffer
+        spikeIndexCount = spike.indices.count
     }
 
     /// Encodes one frame of the orb into `pass`. The pass should clear to a
@@ -255,11 +281,13 @@ public final class OrbRenderer {
         let squash = fluid.bodySquash()
         uniforms.model = uniforms.model * simd_float4x4(columns: (
             SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
-        // Anticipation: the whole body trembles (in view space, after the
-        // spin) while a session waits; on the marks' clock, so it's on twos
-        // in Cel. Pins and bubbles ride along.
+        // Anticipation: while a session waits the fluid bristles, on the
+        // marks' clock, so it's on twos in Cel.
         anticipation.advance(to: wallTime ?? time, marks: drawnMarks)
-        uniforms.model = anticipation.transform(at: wallTime ?? time, style: theme.anticipation) * uniforms.model
+        let spikes = bristle.instances(
+            level: anticipation.level, time: wallTime ?? time, marks: drawnMarks,
+            towerWidth: OrbLook.towerWidth * theme.towerWidthScale, heights: heights)
+        spikeCount = spikes.count
         var jellyData = jellyShaderData(at: wallTime ?? time, model: uniforms.model)
         var pins = OrbPins.instanceData(drawnMarks, heights: heights)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
@@ -276,6 +304,10 @@ public final class OrbRenderer {
             let waveBuffer = device.makeBuffer(
                 bytes: waves, length: waves.count * MemoryLayout<Float>.stride, options: .storageModeShared)
         else { return }
+        // Far past `setVertexBytes`'s 4 KB: a fresh buffer each frame, too.
+        let spikeBuffer = spikes.isEmpty ? nil : device.makeBuffer(
+            bytes: spikes, length: spikes.count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModeShared)
+        var spikeShape = SIMD4<Float>(theme.bristle.power, theme.bristle.roundness, theme.bristle.inkWidth, 0)
 
         // Displace the surface once, for the orb and its ink passes: first
         // every point, then (in a second encoder, so the first has finished)
@@ -335,6 +367,17 @@ public final class OrbRenderer {
             type: .triangle, indexCount: indexCount, indexType: .uint32,
             indexBuffer: indexBuffer, indexBufferOffset: 0)
 
+        // Spikes: the fluid's own, standing on the displaced surface.
+        if let spikeBuffer {
+            encoder.setRenderPipelineState(spikePipeline)
+            encoder.setVertexBuffer(spikeVertexBuffer, offset: 0, index: 0)
+            encoder.setVertexBuffer(spikeBuffer, offset: 0, index: 4)
+            encoder.setVertexBytes(&spikeShape, length: MemoryLayout<SIMD4<Float>>.stride, index: 7)
+            encoder.drawIndexedPrimitives(
+                type: .triangle, indexCount: spikeIndexCount, indexType: .uint32,
+                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikes.count)
+        }
+
         // Pins: their own solid geometry, drawn into the same depth buffer so
         // the ball hides the ones behind it. Never displaced by the surface.
         if !pins.isEmpty {
@@ -365,6 +408,15 @@ public final class OrbRenderer {
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: indexCount, indexType: .uint32,
                 indexBuffer: indexBuffer, indexBufferOffset: 0)
+        }
+        if let spikeBuffer, theme.bristle.inkWidth > 0 {
+            encoder.setRenderPipelineState(spikeOutlinePipeline)
+            encoder.setVertexBuffer(spikeVertexBuffer, offset: 0, index: 0)
+            encoder.setVertexBuffer(spikeBuffer, offset: 0, index: 4)
+            encoder.setVertexBytes(&spikeShape, length: MemoryLayout<SIMD4<Float>>.stride, index: 7)
+            encoder.drawIndexedPrimitives(
+                type: .triangle, indexCount: spikeIndexCount, indexType: .uint32,
+                indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikes.count)
         }
         if !pins.isEmpty {
             encoder.setRenderPipelineState(pinOutlinePipeline)

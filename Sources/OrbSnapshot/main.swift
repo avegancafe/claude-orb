@@ -10,7 +10,9 @@
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
 // waiting (with its red pin), working, done, and done four days ago
 // (eroded). `--demo-anticipation` plays the 1.5 s before the frame first, so
-// a waiting session's anticipation tremble has eased in fully.
+// the fluid's bristling for the waiting session is in full swing;
+// `--demo-calm` makes that session working instead, so nobody waits and
+// nothing bristles.
 // `--theme cel` picks a theme (default ferrofluid); a stepped theme's time is
 // held to the start of its step, as the app does.
 //
@@ -43,6 +45,7 @@ import UniformTypeIdentifiers
 
 let demoMarks = CommandLine.arguments.contains("--demo-marks")
 let warmAnticipation = CommandLine.arguments.contains("--demo-anticipation")
+let calm = CommandLine.arguments.contains("--demo-calm")
 var themeID = OrbTheme.default.id
 var rest = Array(CommandLine.arguments)
 if let i = rest.firstIndex(of: "--theme"), i + 1 < rest.count {
@@ -100,8 +103,8 @@ default:
 }
 let spinTime = frameTime + Double(extraSpin * .pi / 180 / theme.motion.rotationSpeed)
 if warmAnticipation {
-    // Anticipation eases in over about a second: play the 1.5 s before the
-    // frame (small and quick) so a waiting session's tremble is in full swing.
+    // Anticipation pops up within a third of a second: play the 1.5 s
+    // before the frame (small and quick) so the bristling is in full swing.
     for k in stride(from: 90, to: 0, by: -2) {
         let ago = Double(k) / 60
         _ = try renderer.renderOffscreen(width: 64, height: 64, time: frameTime - ago, spinTime: spinTime - ago)
@@ -203,7 +206,7 @@ func demoSessionMarks(at time: Double) -> [Mark] {
         return s
     }
     let sessions = [
-        session("demo-waiting", view: [-0.86, 0.30, 0.42], state: .waiting, questions: 4, workMinutes: 5, idleDays: 0),
+        session("demo-waiting", view: [-0.86, 0.30, 0.42], state: calm ? .working : .waiting, questions: 4, workMinutes: 5, idleDays: 0),
         session("demo-working", view: [0.40, 0.30, 0.87], state: .working, questions: 1, workMinutes: 90, idleDays: 0),
         session("demo-done", view: [-0.30, -0.86, 0.42], state: .done, questions: 6, workMinutes: 30, idleDays: 0),
         session("demo-eroded", view: [0.78, -0.48, 0.40], state: .done, questions: 6, workMinutes: 30, idleDays: 4),
@@ -292,7 +295,9 @@ func playClick(_ renderer: OrbRenderer, until time: Double, rings: Bool) {
     // Just after the jet, or long enough for the last ring to be out.
     let lead = rings ? 2 * motion.clickPulseGap + 0.4 : 0.6
     let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - lead, rotationSpeed: motion.rotationSpeed)
-    renderer.fluid.advance(to: time - lead, marks: [])
+    // Any demo marks stay (with `--demo-marks`), to show a click among them.
+    let marks = renderer.marks
+    renderer.fluid.advance(to: time - lead, marks: marks)
     renderer.fluid.poke(ClickRipple.Impulse(direction: middle, share: ClickRipple.share(pressure: 0.8, stage: 1)))
-    play(renderer, from: time - lead, to: time) { _ in [] }
+    play(renderer, from: time - lead, to: time) { _ in marks }
 }

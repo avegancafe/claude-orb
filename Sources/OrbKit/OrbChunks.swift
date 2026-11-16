@@ -5,8 +5,8 @@ import simd
 /// rough cubes of the same red, each with its own place in the body's rest
 /// frame. They ride along as the orb turns, drift slowly round their places
 /// and tumble a little, and lag the body's moves like masses on springs: a
-/// spin starting or stopping, a drag, a click's squash or anticipation's
-/// tremble leaves them behind for a moment, they sway, and they settle. A
+/// spin starting or stopping, a drag or a click's squash leaves them behind
+/// for a moment, they sway, and they settle. A
 /// click also shoves them away from where the rock lands. Whatever pushes
 /// them, no part of one ever gets past `Style.reach` from the middle, well
 /// inside the lowest the surface can reach, so they never poke out.
@@ -17,7 +17,7 @@ import simd
 /// chunk where the body carries it.
 ///
 /// The spring is in view space, chasing where the body's final transform
-/// (spin, squash, tremble, whatever turns it) carries each chunk's home, so
+/// (spin, squash, whatever turns it) carries each chunk's home, so
 /// any new way of moving the body sways the chunks without them knowing
 /// about it. They're placed, and kept inside, in the rest frame.
 public struct JellyChunks: Equatable, Sendable {

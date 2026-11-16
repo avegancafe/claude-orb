@@ -1,58 +1,39 @@
+import Foundation
+import Metal
 import simd
 import Testing
 @testable import OrbKit
 
-/// Anticipation: the whole orb trembles while a session waits on the user.
+/// Anticipation: while a session waits on the user, the fluid bristles with
+/// many small spikes, each twitching on its own. The body never shakes.
 struct AnticipationTests {
-    static func mark(_ state: LiveState, id: String, waitingSince: Double? = nil) -> Mark {
-        Mark(anchor: [0, 0, 1], pull: 0.5, valley: 0.04, liveState: state, ended: state == .done, phase: 0.8,
+    static let positions = OrbMesh.icosphereLevels(subdivisions: OrbLook.meshSubdivisions).positions
+
+    static func mark(_ state: LiveState, id: String, waitingSince: Double? = nil, anchor: SIMD3<Float> = [0, 0, 1]) -> Mark {
+        Mark(anchor: anchor, pull: 0.5, valley: 0.04, liveState: state, ended: state == .done, phase: 0.8,
              waitingSince: state == .waiting ? (waitingSince ?? 0) : nil, sessionID: id)
     }
 
-    /// How far the transform moves the orb's centre, and how far it turns
-    /// or squashes a point on its surface (beyond that shift).
-    static func displacement(_ m: simd_float4x4) -> (shift: Float, surface: Float) {
-        let centre = m * SIMD4<Float>(0, 0, 0, 1)
-        var most: Float = 0
-        for p in [SIMD3<Float>(1, 0, 0), [0, 1, 0], [0, 0, 1], simd_normalize(SIMD3<Float>(1, 1, 1))] {
-            let moved = m * SIMD4<Float>(p, 1)
-            most = max(most, simd_length(SIMD3(moved.x, moved.y, moved.z) - SIMD3(centre.x, centre.y, centre.z) - p))
-        }
-        return (simd_length(SIMD3(centre.x, centre.y, centre.z)), most)
+    static func bristle(_ theme: OrbTheme) -> Bristle { Bristle(style: theme.bristle, positions: positions) }
+
+    static func spikes(_ theme: OrbTheme, level: Float, at time: Double, marks: [Mark] = []) -> [SIMD4<Float>] {
+        bristle(theme).instances(
+            level: level, time: time, marks: marks, towerWidth: OrbLook.towerWidth * theme.towerWidthScale)
     }
 
+    // MARK: The level
+
     @Test(arguments: OrbTheme.all)
-    func stillWithNobodyWaiting(theme: OrbTheme) {
+    func nothingBristlesWithNobodyWaiting(theme: OrbTheme) {
         var a = Anticipation()
         let marks = [Self.mark(.working, id: "w"), Self.mark(.done, id: "d")]
+        let bristle = Self.bristle(theme)
         for k in 0...600 {
             let t = Double(k) / 60
             a.advance(to: t, marks: marks)
             #expect(a.level == 0)
-            #expect(a.transform(at: t, style: theme.anticipation) == matrix_identity_float4x4)
+            #expect(bristle.instances(level: a.level, time: t, marks: marks, towerWidth: OrbLook.towerWidth).isEmpty)
         }
-    }
-
-    @Test(arguments: OrbTheme.all)
-    func trembleIsBoundedWithManyWaiting(theme: OrbTheme) {
-        var a = Anticipation()
-        // Six sessions, one waiting an hour.
-        let marks = (0..<6).map { Self.mark(.waiting, id: "s\($0)", waitingSince: $0 == 0 ? -3600 : -10) }
-        let style = theme.anticipation
-        let maxShift = style.amplitude * OrbLook.anticipationMaxLevel * Float(3).squareRoot()
-        var biggest: Float = 0
-        for k in 0...1200 {
-            let t = Double(k) / 60
-            a.advance(to: t, marks: marks)
-            #expect(a.level <= OrbLook.anticipationMaxLevel + 1e-6)
-            let (shift, surface) = Self.displacement(a.transform(at: t, style: style))
-            #expect(shift <= maxShift + 1e-5)
-            // A slight tremble: never more than a few hundredths of the radius.
-            #expect(surface <= 0.05, "\(theme.name): \(surface)")
-            biggest = max(biggest, shift)
-        }
-        #expect(a.level == OrbLook.anticipationMaxLevel || abs(a.level - OrbLook.anticipationMaxLevel) < 1e-3)
-        #expect(biggest > 0.3 * style.amplitude, "\(theme.name) should visibly tremble: \(biggest)")
     }
 
     @Test func itGrowsWithWaitingSessionsAndTheirWaitButStaysCapped() {
@@ -66,45 +47,178 @@ struct AnticipationTests {
         #expect(many == OrbLook.anticipationMaxLevel)
     }
 
-    @Test func itEasesInWithoutAJumpAndSettlesOut() {
+    @Test func theLevelNeverPassesTheCapWithManyWaiting() {
         var a = Anticipation()
-        let style = OrbTheme.ferrofluid.anticipation
-        var previous: Float = 0
-        var biggestStep: Float = 0
+        // Six sessions, one waiting an hour.
+        let marks = (0..<6).map { Self.mark(.waiting, id: "s\($0)", waitingSince: $0 == 0 ? -3600 : -10) }
+        for k in 0...1200 {
+            a.advance(to: Double(k) / 60, marks: marks)
+            #expect(a.level <= OrbLook.anticipationMaxLevel + 1e-6)
+        }
+        #expect(abs(a.level - OrbLook.anticipationMaxLevel) < 1e-3)
+    }
+
+    @Test func spikesPopUpWithinAThirdOfASecondAndSinkBack() {
+        var a = Anticipation()
+        let bristle = Self.bristle(.ferrofluid)
+        func total(_ level: Float, _ t: Double) -> Float {
+            bristle.instances(level: level, time: t, marks: [], towerWidth: OrbLook.towerWidth).reduce(0) { $0 + $1.y }
+        }
         var firstWaitingFrame: Float?
-        var levelAfterASecond: Float = 0
+        var atAThird: Float = 0
+        var stillAt: [Double: Float] = [:]
         for k in 0...600 {
             let t = Double(k) / 60
             // Waiting from 1 s to 5 s.
             let marks = (1..<5).contains(t) ? [Self.mark(.waiting, id: "a", waitingSince: 1)] : [Self.mark(.working, id: "a")]
             a.advance(to: t, marks: marks)
-            if t < 1 { #expect(a.transform(at: t, style: style) == matrix_identity_float4x4) }
             if t >= 1, firstWaitingFrame == nil { firstWaitingFrame = a.level }
-            if abs(t - 2) < 1e-9 { levelAfterASecond = a.level }
-            biggestStep = max(biggestStep, abs(a.level - previous))
-            previous = a.level
+            if abs(t - 1.3) < 1e-9 { atAThird = total(a.level, t) }
+            if t < 1 || t > 9 { stillAt[t] = a.level }
         }
-        #expect((firstWaitingFrame ?? 1) < 0.06, "no jump on the first frame: \(firstWaitingFrame ?? -1)")
-        #expect(biggestStep < 0.06, "eases, frame by frame: \(biggestStep)")
-        #expect(levelAfterASecond > 0.9, "in over about a second: \(levelAfterASecond)")
-        // Waiting ended at 5 s; by 10 s it's still.
+        // The same moment in full swing, to compare against.
+        let full = total(1, 1.3)
+        #expect((firstWaitingFrame ?? 1) < 0.25, "a pop, not a jump on the first frame: \(firstWaitingFrame ?? -1)")
+        #expect(atAThird > 0.8 * full, "most of the way up 0.3 s in: \(atAThird) of \(full)")
+        // Before the wait and well after it: smooth fluid.
+        #expect(stillAt.values.allSatisfy { $0 == 0 })
         #expect(a.level == 0)
     }
 
-    @Test func aHeldPoseHoldsItsTremble() {
-        // On twos (Cel), the same clock time draws the same pose.
-        var a = Anticipation()
-        let marks = [Self.mark(.waiting, id: "a", waitingSince: 0)]
-        for k in 0...24 { a.advance(to: Double(k) / 12, marks: marks) }
-        let pose = a.transform(at: 2, style: OrbTheme.cel.anticipation)
-        a.advance(to: 2, marks: marks)
-        #expect(a.transform(at: 2, style: OrbTheme.cel.anticipation) == pose)
+    // MARK: The spikes
+
+    @Test(arguments: OrbTheme.all)
+    func moreAndLongerWaitsMeanTallerDenserSpikesUpToACap(theme: OrbTheme) {
+        let one = Self.spikes(theme, level: 1, at: 3)
+        let most = Self.spikes(theme, level: OrbLook.anticipationMaxLevel, at: 3)
+        let bristle = Self.bristle(theme)
+        #expect(one.count > 300, "\(theme.name) should bristle with lots of spikes: \(one.count)")
+        #expect(most.count > one.count, "denser")
+        #expect(most.count <= bristle.sites.count)
+        #expect(most.map(\.y).max()! > one.map(\.y).max()!, "taller")
+        // Capped: never past the style's height at the cap.
+        let cap = theme.bristle.height * OrbLook.anticipationMaxLevel
+        for t in stride(from: 0.0, to: 4, by: 0.05) {
+            #expect(Self.spikes(theme, level: OrbLook.anticipationMaxLevel, at: t).allSatisfy { $0.y <= cap + 1e-6 })
+        }
     }
 
-    @Test func jellyWobblesAndUrchinIsSlowAndMuffled() {
-        let standard = OrbTheme.ferrofluid.anticipation
-        #expect(OrbTheme.jelly.anticipation.squash > standard.squash)
-        #expect(OrbTheme.urchin.anticipation.rate < standard.rate)
-        #expect(OrbTheme.urchin.anticipation.amplitude < standard.amplitude)
+    @Test(arguments: OrbTheme.all)
+    func spikesAreClearlySmallerThanTowers(theme: OrbTheme) {
+        let s = theme.bristle
+        #expect(s.height * OrbLook.anticipationMaxLevel < 0.55 * OrbLook.towerMinHeight, "\(theme.name) too tall")
+        #expect(s.radius < 0.25 * OrbLook.towerWidth * theme.towerWidthScale, "\(theme.name) too wide")
+    }
+
+    @Test(arguments: OrbTheme.all)
+    func towersPinsAndValleysStayClear(theme: OrbTheme) {
+        let anchors: [SIMD3<Float>] = [[0, 0, 1], simd_normalize([1, 1, 0]), [0, -1, 0]]
+        let marks = [Self.mark(.waiting, id: "w", anchor: anchors[0]), Self.mark(.working, id: "k", anchor: anchors[1]),
+                     Self.mark(.done, id: "d", anchor: anchors[2])]
+        let bristle = Self.bristle(theme)
+        let spikes = bristle.instances(
+            level: OrbLook.anticipationMaxLevel, time: 2, marks: marks,
+            towerWidth: OrbLook.towerWidth * theme.towerWidthScale)
+        #expect(spikes.count > 300)
+        let clear = OrbLook.towerWidth * theme.towerWidthScale * OrbLook.bristleTowerClear
+        for spike in spikes {
+            let d = Self.positions[Int(spike.x)]
+            for (i, a) in anchors.enumerated() {
+                let angle = acos(min(1, simd_dot(d, a)))
+                // The done session's tower is gone, but its valley stays clear.
+                let reach = i == 2 ? OrbLook.bristleValleyClear : max(clear, OrbLook.bristleValleyClear)
+                #expect(angle > reach, "\(theme.name): a spike \(angle) rad from a mark")
+            }
+        }
+    }
+
+    @Test func spikesAreFixedToTheOrb() {
+        // The same sites at any time: only heights change, never where.
+        let bristle = Self.bristle(.ferrofluid)
+        let siteVertices = Set(bristle.sites.map(\.vertex))
+        let a = bristle.instances(level: 1.6, time: 1, marks: [], towerWidth: OrbLook.towerWidth)
+        let b = bristle.instances(level: 1.6, time: 7.3, marks: [], towerWidth: OrbLook.towerWidth)
+        #expect(Set(a.map { UInt32($0.x) }) == Set(b.map { UInt32($0.x) }))
+        #expect(a.allSatisfy { siteVertices.contains(UInt32($0.x)) })
+        // Spread over the whole orb, not a band: every octant has its share.
+        var octants = [Int](repeating: 0, count: 8)
+        for s in bristle.sites {
+            let d = s.direction
+            octants[(d.x > 0 ? 1 : 0) + (d.y > 0 ? 2 : 0) + (d.z > 0 ? 4 : 0)] += 1
+        }
+        #expect(octants.min()! > bristle.sites.count / 12)
+    }
+
+    @Test func eachSpikeTwitchesOnItsOwn() {
+        // Quick, irregular twitches per spike, never one shared wave.
+        let bristle = Self.bristle(.ferrofluid)
+        let sample = Array(bristle.sites.prefix(40))
+        let times = stride(from: 0.0, to: 3, by: 1.0 / 60).map { $0 }
+        let series = sample.map { site in times.map { bristle.twitch(site, at: $0) } }
+        for s in series {
+            // Each one moves, and moves often: many direction changes in 3 s.
+            #expect(s.max()! - s.min()! > 0.3)
+            var turns = 0
+            for i in 2..<s.count where (s[i] - s[i - 1]) * (s[i - 1] - s[i - 2]) < 0 { turns += 1 }
+            #expect(turns >= 8, "a spike should twitch several times a second: \(turns) turns")
+        }
+        func correlation(_ a: [Float], _ b: [Float]) -> Float {
+            let ma = a.reduce(0, +) / Float(a.count), mb = b.reduce(0, +) / Float(b.count)
+            var ab: Float = 0, aa: Float = 0, bb: Float = 0
+            for i in a.indices { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) * (a[i] - ma); bb += (b[i] - mb) * (b[i] - mb) }
+            return ab / max((aa * bb).squareRoot(), 1e-9)
+        }
+        var sum: Float = 0
+        var pairs = 0
+        for i in series.indices { for j in series.indices where j > i { sum += correlation(series[i], series[j]); pairs += 1 } }
+        #expect(abs(sum / Float(pairs)) < 0.15, "spikes should move independently: mean correlation \(sum / Float(pairs))")
+    }
+
+    @Test func aHeldPoseHoldsItsSpikes() {
+        // On twos (Cel), the same clock time draws the same spikes.
+        let bristle = Self.bristle(.cel)
+        let a = bristle.instances(level: 1.2, time: 2, marks: [], towerWidth: OrbLook.towerWidth)
+        let b = bristle.instances(level: 1.2, time: 2, marks: [], towerWidth: OrbLook.towerWidth)
+        #expect(a == b)
+        #expect(a != bristle.instances(level: 1.2, time: 2 + 1.0 / 12, marks: [], towerWidth: OrbLook.towerWidth))
+    }
+
+    @Test func eachThemeBristlesItsOwnWay() {
+        let ferro = OrbTheme.ferrofluid.bristle
+        #expect(OrbTheme.ferrofluid.bristle.roundness == 0 && OrbTheme.navy.bristle.roundness == 0, "sharp")
+        #expect(OrbTheme.navy.bristle.power >= ferro.power, "Navy as sharp or sharper")
+        #expect(OrbTheme.cel.bristle.inkWidth > 0, "Cel inks its spikes")
+        #expect(OrbTheme.all.filter { $0.id != "cel" }.allSatisfy { $0.bristle.inkWidth == 0 })
+        #expect(OrbTheme.jelly.bristle.roundness == 1, "Jelly's are round")
+        #expect(OrbTheme.jelly.bristle.snap > ferro.snap && OrbTheme.jelly.bristle.rate < ferro.rate, "and squishy")
+        #expect(OrbTheme.urchin.bristle.radius < ferro.radius && OrbTheme.urchin.bristle.rate < ferro.rate,
+                "Sea urchin's are fine and slow")
+    }
+
+    // MARK: Drawn
+
+    @Test(arguments: OrbTheme.all)
+    @MainActor
+    func theRendererBristlesOnlyWhileSomeoneWaits(theme: OrbTheme) throws {
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
+        let anchor = OrbRenderer.objectDirection(forView: [0.5, 0.4, 0.77], time: 0)
+        func frames(_ state: LiveState) throws -> [UInt8] {
+            renderer.marks = [Self.mark(state, id: "s", waitingSince: 0, anchor: anchor)]
+            var last: MTLTexture?
+            for k in 0...30 { last = try renderer.renderOffscreen(width: 96, height: 96, time: 1 + Double(k) / 60) }
+            var bytes = [UInt8](repeating: 0, count: 96 * 96 * 4)
+            last!.getBytes(&bytes, bytesPerRow: 96 * 4, from: MTLRegionMake2D(0, 0, 96, 96), mipmapLevel: 0)
+            return bytes
+        }
+        let calm = try frames(.working)
+        #expect(renderer.spikeCount == 0)
+        #expect(renderer.anticipation.level == 0)
+        let waiting = try frames(.waiting)
+        #expect(renderer.spikeCount > 300, "\(theme.name): \(renderer.spikeCount) spikes")
+        #expect(calm != waiting)
+        // The body didn't move: the core's middle is still drawn the same way
+        // (opaque, or Jelly's see-through), and the corners stay clear.
+        #expect(waiting[3] == 0)
     }
 }
