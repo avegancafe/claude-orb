@@ -267,7 +267,8 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// The pin under `point` (this view's coordinates), if any.
     private func pin(at point: NSPoint) -> PinSpot? {
         OrbPins.hit(
-            point, marks: renderer.marks, heights: renderer.towerHeights, spinTime: clock.spinTime,
+            point, marks: renderer.marks, heights: renderer.towerHeights, heads: renderer.pinHeads,
+            spinTime: clock.spinTime,
             viewSize: bounds.size,
             rotationSpeed: theme.motion.rotationSpeed, rotation: spin.rotation)
     }

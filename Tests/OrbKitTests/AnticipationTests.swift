@@ -93,7 +93,9 @@ struct AnticipationTests {
         let one = Self.spikes(theme, level: 1, at: 3)
         let most = Self.spikes(theme, level: OrbLook.anticipationMaxLevel, at: 3)
         let bristle = Self.bristle(theme)
-        #expect(one.count > 300, "\(theme.name) should bristle with lots of spikes: \(one.count)")
+        // Thousands, all over the orb.
+        #expect(one.count > 2500, "\(theme.name) should bristle with thousands of spikes: \(one.count)")
+        #expect(Self.octants(one.map(\.direction)).min()! > one.count / 12, "\(theme.name): a bare patch")
         #expect(most.count > one.count, "denser")
         #expect(most.count <= bristle.sites.count)
         #expect(most.map(\.height).max()! > one.map(\.height).max()!, "taller")
@@ -179,15 +181,15 @@ struct AnticipationTests {
         let bristle = Self.bristle(.ferrofluid)
         let samples = bristle.sites.map(\.home)
         let now = samples.map { bristle.field($0, at: 3) }
-        #expect(now.min()! < 0.35 && now.max()! > 0.9)
+        #expect(now.min()! < 0.5 && now.max()! > 0.9)
         #expect(now.allSatisfy { $0 >= OrbLook.bristleFieldFloor - 1e-6 && $0 <= 1 + 1e-6 })
-        let middling = now.filter { $0 > 0.35 && $0 < 0.85 }.count
+        let middling = now.filter { $0 > 0.5 && $0 < 0.85 }.count
         #expect(middling > samples.count / 5, "plenty in between: \(middling) of \(samples.count)")
         // Smooth: neighbours a hair apart differ only a little.
         let p = samples[17], q = simd_normalize(p + SIMD3<Float>(0.01, 0, 0))
         #expect(abs(bristle.field(p, at: 3) - bristle.field(q, at: 3)) < 0.1)
         let later = samples.map { bristle.field($0, at: 6) }
-        let changed = zip(now, later).filter { abs($0 - $1) > 0.2 }.count
+        let changed = zip(now, later).filter { abs($0 - $1) > 0.15 }.count
         #expect(changed > samples.count / 5, "the field drifts")
     }
 

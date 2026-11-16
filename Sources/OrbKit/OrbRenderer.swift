@@ -86,6 +86,9 @@ public final class OrbRenderer {
     /// Each tower's height as last drawn, by session, so pins are hit-tested
     /// where they were drawn.
     public private(set) var towerHeights: [String: Float] = [:]
+    /// Each pin's head as last drawn (rest frame), by session, so a pin on a
+    /// rattling tower is hit-tested where it was drawn.
+    public private(set) var pinHeads: [String: SIMD3<Float>] = [:]
     /// Colour attachment 1: the solids' depth, for the ink passes to read.
     /// Tile memory only, never stored.
     private var solidDepth: MTLTexture?
@@ -290,13 +293,15 @@ public final class OrbRenderer {
             towerWidth: OrbLook.towerWidth * theme.towerWidthScale, heights: heights))
         spikeCount = spikes.count / 2
         var jellyData = jellyShaderData(at: wallTime ?? time, model: uniforms.model)
-        var pins = OrbPins.instanceData(drawnMarks, heights: heights)
+        let towerWidth = OrbLook.towerWidth * theme.towerWidthScale
+        var pins = OrbPins.instanceData(drawnMarks, heights: heights, at: wallTime ?? time, towerWidth: towerWidth)
+        pinHeads = OrbPins.heads(drawnMarks, heights: heights, at: wallTime ?? time, towerWidth: towerWidth)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
         var markData = drawnMarks.flatMap {
             $0.shaderData(
                 height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID),
                 sway: $0.currentSway(at: wallTime ?? time, motion: theme.motion),
-                inertia: fluid.towerLag(at: $0.anchor))
+                inertia: fluid.towerLag(at: $0.anchor), rattle: $0.rattle(at: wallTime ?? time))
         }
         if markData.isEmpty { markData = [.zero] }
         // A fresh buffer each frame: frames in flight still read theirs.
@@ -609,7 +614,10 @@ extension Mark {
     ///   fixed per session; and valley mound height (w).
     /// `inertia` is how far a turn of the whole orb leaves the tip lagging
     /// behind (object space, across the anchor; `OrbFluid.towerLag`).
-    func shaderData(height: Float, speed: Float, sway: Float = 0, inertia: SIMD3<Float> = .zero) -> [SIMD4<Float>] {
+    /// `rattle` is a waiting tower's sideways shake (`Mark.rattle`).
+    func shaderData(
+        height: Float, speed: Float, sway: Float = 0, inertia: SIMD3<Float> = .zero, rattle: SIMD3<Float> = .zero
+    ) -> [SIMD4<Float>] {
         let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
         let a = simd_normalize(simd_cross(anchor, helper))
         let b = simd_cross(anchor, a)
@@ -618,7 +626,7 @@ extension Mark {
         var lag = inertia - simd_dot(inertia, anchor) * anchor
         let lagLength = simd_length(lag)
         if lagLength > OrbLook.towerLagMax { lag *= OrbLook.towerLagMax / lagLength }
-        let tip = simd_normalize(anchor + side * lean + lag)
+        let tip = simd_normalize(anchor + side * lean + lag + rattle)
         return [SIMD4<Float>(anchor, height), SIMD4<Float>(tip, valley)]
     }
 }

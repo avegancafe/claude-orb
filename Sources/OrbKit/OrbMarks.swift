@@ -56,17 +56,16 @@ public struct Mark: Equatable, Sendable {
     public var hasMagnet: Bool { !ended }
 
     /// How hard the magnet pulls at `time` (seconds since the reference date):
-    /// its base pull, fluttering (quick while waiting, strong while working,
-    /// gentle between turns), plus the eased-off extra from recent work.
+    /// its base pull, fluttering (strong while working, gentle between turns
+    /// and while waiting, when the tower rattles sideways instead: `rattle`),
+    /// plus the eased-off extra from recent work.
     /// 0 without a magnet.
     public func target(at time: Double) -> Float {
         guard hasMagnet else { return 0 }
         let flutter = switch liveState {
-        case .waiting:
-            Flutter(interval: OrbLook.waitingFlutterInterval, amount: OrbLook.waitingFlutterAmount, seed: seed &+ 1)
         case .working:
             Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.flutterAmount, seed: seed)
-        case .done:
+        case .done, .waiting:
             Flutter(interval: OrbLook.flutterInterval, amount: OrbLook.idleFlutterAmount, seed: seed)
         }
         var bump: Float = 0
@@ -78,6 +77,44 @@ public struct Mark: Equatable, Sendable {
 
     /// A seed fixed per session, for its flutter.
     var seed: UInt64 { UInt64(phase * 1_000_000) }
+
+    /// How far a waiting tower's tip is rattled sideways at `time` (on the
+    /// marks' clock): a tangent offset in the rest frame, mostly along one
+    /// side-to-side line fixed per session, quick and irregular like a shaken
+    /// antenna. The base stays planted. It eases in over
+    /// `waitingRattleOnset` as the wait starts and is zero otherwise.
+    public func rattle(at time: Double) -> SIMD3<Float> {
+        guard liveState == .waiting, !ended else { return .zero }
+        let since = waitingSince.map { time - $0 } ?? OrbLook.waitingRattleOnset
+        let x = Float(min(max(since / OrbLook.waitingRattleOnset, 0), 1))
+        let onset = x * x * (3 - 2 * x)
+        guard onset > 0 else { return .zero }
+        let helper: SIMD3<Float> = abs(anchor.y) < 0.99 ? [0, 1, 0] : [1, 0, 0]
+        let a = simd_normalize(simd_cross(anchor, helper))
+        let b = simd_cross(anchor, a)
+        let across = a * cos(phase + 1.3) + b * sin(phase + 1.3)
+        let along = simd_cross(anchor, across)
+        let t = time.truncatingRemainder(dividingBy: 3600) * OrbLook.waitingRattleRate
+        let swing = Self.rattleNoise(t, seed &+ 11) * 1.0
+        let wobble = Self.rattleNoise(t * 0.8 + 31, seed &+ 23) * 0.35
+        return (across * swing + along * wobble) * (OrbLook.waitingRattle * onset)
+    }
+
+    /// Smooth value noise in -1...1, one octave plus a quicker half, from
+    /// seeded lattice values: irregular, never a clean sine.
+    static func rattleNoise(_ t: Double, _ seed: UInt64) -> Float {
+        func lattice(_ i: Int64) -> Float {
+            var rng = SplitMix64(seed: seed &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(bitPattern: i))
+            return rng.nextSigned()
+        }
+        func octave(_ x: Double) -> Float {
+            let i = Int64(x.rounded(.down))
+            let f = Float(x - Double(i))
+            let u = f * f * (3 - 2 * f)
+            return lattice(i) + (lattice(i + 1) - lattice(i)) * u
+        }
+        return (octave(t) + 0.5 * octave(t * 2.3 + 17)) / 1.5
+    }
 }
 
 /// A magnet's flutter: at random moments, about one per `interval`-long slot

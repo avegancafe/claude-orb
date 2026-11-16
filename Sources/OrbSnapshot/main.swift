@@ -88,7 +88,15 @@ guard let device = MTLCreateSystemDefaultDevice() else {
     exit(1)
 }
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
-if demoMarks { renderer.marks = demoSessionMarks(at: time) }
+if demoMarks {
+    // The demo's wait started half a minute before the frame, on the clock
+    // offscreen renders run on, so its tower is mid-rattle.
+    renderer.marks = demoSessionMarks(at: time).map {
+        var m = $0
+        if m.liveState == .waiting { m.waitingSince = time - 30 }
+        return m
+    }
+}
 var frameTime = time
 switch scenario {
 case nil: break

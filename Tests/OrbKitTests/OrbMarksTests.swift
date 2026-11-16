@@ -159,7 +159,9 @@ struct OrbMarksTests {
         #expect(gaps.min()! < 1 && gaps.max()! > 3)
     }
 
-    @Test func aWaitingMagnetFluttersFaster() {
+    @Test func aWaitingMagnetFluttersNoFasterThanAnyOther() {
+        // Waiting shakes the tower sideways (`WaitingRattleTests`); its pull
+        // keeps the ordinary, unhurried flutter.
         func changes(_ mark: Mark) -> Int {
             var count = 0, last = mark.target(at: 0)
             for t in stride(from: 0.0, to: 60, by: 0.02) {
@@ -168,7 +170,7 @@ struct OrbMarksTests {
             }
             return count
         }
-        #expect(changes(Self.mark(.waiting)) > 2 * changes(Self.mark(.working)))
+        #expect(changes(Self.mark(.waiting)) <= changes(Self.mark(.working)) + 4)
     }
 
     @Test func workPullsHarderForAMomentThenEases() {
