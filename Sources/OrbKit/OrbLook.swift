@@ -423,10 +423,13 @@ public enum OrbLook {
     public static let flutterInterval: Double = 2.5
     /// Flutter: each change sets the pull to its base times 1 ± up to this.
     public static let flutterAmount: Float = 0.15
-    /// Waiting: the flutter is quicker, so the tower keeps bobbing.
-    public static let waitingFlutterInterval: Double = 0.7
-    /// Waiting: the size of the quicker flutter, as a fraction of the pull.
-    public static let waitingFlutterAmount: Float = 0.12
+    /// Waiting: the tower rattles side to side like a shaken antenna, its
+    /// tip swinging across the surface by up to about this many radians...
+    public static let waitingRattle: Float = 0.06
+    /// ...on irregular noise at about this rate (Hz, plus a quicker half)...
+    public static let waitingRattleRate: Double = 9
+    /// ...easing in over this many seconds once the wait starts.
+    public static let waitingRattleOnset: Double = 0.25
     /// Done with its turn (the session still open): the tower stands quietly,
     /// its magnet fluttering only this much.
     public static let idleFlutterAmount: Float = 0.04
@@ -563,12 +566,12 @@ public enum OrbLook {
 
     /// Bristling: spike sites, one per cell of a cube-sphere grid this many
     /// radians across, jittered inside it (a cellular field fixed to the orb).
-    public static let bristleCell: Float = 0.075
+    public static let bristleCell: Float = 0.05
     /// A spike's height at level 1, as a share of the core radius (a
     /// tower stands several times taller)...
-    public static let bristleHeight: Float = 0.07
+    public static let bristleHeight: Float = 0.05
     /// ...and its base radius, in object units.
-    public static let bristleRadius: Float = 0.03
+    public static let bristleRadius: Float = 0.02
     /// Sites get a size each between this share and 1.
     public static let bristleMinSize: Float = 0.55
     /// The share of a spike's height that twitches; the rest stands steady.
@@ -592,7 +595,7 @@ public enum OrbLook {
     public static let bristleClearFade: Float = 0.1
     /// How much of the sites stand at level 1 (the rest join as the level
     /// grows, all of them at `anticipationMaxLevel`).
-    public static let bristleCoverage: Float = 0.65
+    public static let bristleCoverage: Float = 0.85
     /// The swarm: spikes are carried round the orb by this many eddies...
     public static let bristleEddies = 5
     /// ...each this wide (in 1 - cos of the angle from its centre)...
@@ -604,9 +607,9 @@ public enum OrbLook {
     public static let bristleFieldScale: Float = 2.2
     public static let bristleFieldDrift: Float = 0.35
     /// ...shading spike heights from this share (a stub) up to full.
-    public static let bristleFieldFloor: Float = 0.2
+    public static let bristleFieldFloor: Float = 0.4
     /// Cel: the ink round each spike, in object units.
-    public static let bristleCelInk: Float = 0.006
+    public static let bristleCelInk: Float = 0.005
 
     // MARK: Turning the orb by hand (OrbSpin)
 

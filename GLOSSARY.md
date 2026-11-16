@@ -23,7 +23,7 @@
 **Valley**: the deformation a finished session leaves at its anchor after its snap-back. The pull has stretched the surface past where it fully recovers, so it settles slightly deformed instead of back to smooth. Valleys erode over time.
 
 **Live state**: what a session is doing right now. It's shown by motion, never color:
-- **Waiting**: the session needs the user. Its tower keeps bobbing and a **pin** stands at its tip.
+- **Waiting**: the session needs the user. Its tower shakes side to side, its tip rattling quickly and restlessly like a shaken antenna while its base stays put, and a **pin** stands at its tip, riding the shake.
 - **Working**: rings ripple outward from the tower's foot.
 - **Done**: the session has finished its turn but is still open. Its tower keeps standing, quietly, with only a gentle flutter.
 - **Ended**: the session is closed, or its process has gone away. Its tower snaps back, and its valley lies still.
