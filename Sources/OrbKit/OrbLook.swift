@@ -593,6 +593,18 @@ public enum OrbLook {
     /// How much of the sites stand at level 1 (the rest join as the level
     /// grows, all of them at `anticipationMaxLevel`).
     public static let bristleCoverage: Float = 0.65
+    /// The swarm: spikes are carried round the orb by this many eddies...
+    public static let bristleEddies = 5
+    /// ...each this wide (in 1 - cos of the angle from its centre)...
+    public static let bristleEddyWidth: Float = 0.35
+    /// ...at up to about three quarters of this many radians a second at level 1.
+    public static let bristleSwarm: Float = 0.6
+    /// The height field over the swarm: noise this many cycles across the
+    /// unit sphere, drifting at this many noise units a second...
+    public static let bristleFieldScale: Float = 2.2
+    public static let bristleFieldDrift: Float = 0.35
+    /// ...shading spike heights from this share (a stub) up to full.
+    public static let bristleFieldFloor: Float = 0.2
     /// Cel: the ink round each spike, in object units.
     public static let bristleCelInk: Float = 0.006
 
