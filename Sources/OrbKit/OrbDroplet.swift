@@ -154,12 +154,14 @@ final class OrbDroplet {
         return c * c
     }
 
-    /// The droplet's tuning for a theme. Its l = 2 matches the wave grid's
-    /// l = 2 (ω² = 6c² + k on the unit sphere, damping γ/2), so each theme
-    /// keeps its character (Jelly springiest, Sea urchin heaviest), then is
-    /// scaled up to a small drop's quicker wobble.
+    /// The droplet's tuning for a theme. Its l = 2 rings as the wave grid's
+    /// l = 2 would from the wave speed alone (ω² = 6c² on the unit sphere;
+    /// not the grid's stiffness k, which would make Sea urchin's stiff, heavy
+    /// sea the quickest drop), and is damped as the grid damps it (γ/2), so
+    /// each theme keeps its character (Jelly springiest, Sea urchin heavy
+    /// and slow); then it's scaled up to a small drop's quicker wobble.
     static func parameters(for motion: OrbTheme.Motion) -> Parameters {
-        let gridOmega2 = 6 * motion.waveSpeed * motion.waveSpeed + motion.waveStiffness
+        let gridOmega2 = 6 * motion.waveSpeed * motion.waveSpeed
         let omega = (gridOmega2 / 8).squareRoot() * OrbLook.dropletFrequencyScale
         let gamma = motion.waveDamping / 10 * OrbLook.dropletDampingScale
         let omega2 = omega * Float(8).squareRoot()
@@ -491,7 +493,7 @@ extension OrbLook {
     public static let dropletMaxDegree = 14
     /// How much quicker than the wave grid's l = 2 a droplet's squash
     /// rings: a small drop wobbles fast.
-    public static let dropletFrequencyScale: Float = 3
+    public static let dropletFrequencyScale: Float = 7.3
     /// How much heavier Lamb's damping is than the wave grid's l = 2 damping.
     public static let dropletDampingScale: Float = 1
     /// The whole body's spring back to the middle, as a share of l = 2's
