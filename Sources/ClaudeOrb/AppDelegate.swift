@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         orbView = view
+        orbView.fluidModel = settings.fluid
         orbView.autoresizingMask = [.width, .height]
         orbView.onMoved = { [weak self] in self?.savePlacement() }
         // Turning the orb would carry the pin out from under the peek's arrow.
@@ -121,6 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let themeMenu = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
         themeMenu.submenu = themes
         menu.addItem(themeMenu)
+        let fluids = NSMenu()
+        for (index, model) in FluidModel.allCases.enumerated() {
+            let fluidItem = item(model.title, #selector(setFluid(_:)))
+            fluidItem.tag = index
+            fluidItem.state = settings.fluid == model ? .on : .off
+            fluids.addItem(fluidItem)
+        }
+        let fluidMenu = NSMenuItem(title: "Fluid", action: nil, keyEquivalent: "")
+        fluidMenu.submenu = fluids
+        menu.addItem(fluidMenu)
         menu.addItem(.separator())
 
         menu.addItem(item("Export History…", #selector(exportHistory)))
@@ -175,6 +186,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let theme = OrbTheme.all[sender.tag]
         settings.theme = theme
         orbView.theme = theme
+    }
+
+    @objc private func setFluid(_ sender: NSMenuItem) {
+        guard FluidModel.allCases.indices.contains(sender.tag) else { return }
+        let model = FluidModel.allCases[sender.tag]
+        settings.fluid = model
+        orbView.fluidModel = model
     }
 
     @objc private func quit() {

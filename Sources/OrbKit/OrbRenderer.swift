@@ -281,9 +281,12 @@ public final class OrbRenderer {
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation)
         // A body that wobbles on impact (Jelly) squashes before it spins:
         // the pins ride along.
+        // A droplet's whole body jitters about the middle (its l = 1 mode):
+        // pins and towers ride along.
         let squash = fluid.bodySquash()
+        let offset = fluid.bodyOffset()
         uniforms.model = uniforms.model * simd_float4x4(columns: (
-            SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
+            SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), SIMD4(offset, 1)))
         // Anticipation: while a session waits the fluid bristles, on the
         // marks' clock, so it's on twos in Cel.
         anticipation.advance(to: wallTime ?? time, marks: drawnMarks)

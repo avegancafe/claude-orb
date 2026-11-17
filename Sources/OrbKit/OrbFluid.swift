@@ -38,6 +38,8 @@ public final class OrbFluid {
     /// The render mesh's points past the wave grid's, and the two wave-grid
     /// points each lies between.
     private let renderParents: [SIMD2<UInt32>]
+    /// The wave grid's triangles, for the droplet's quadrature weights.
+    private let gridTriangles: [UInt32]
 
     /// Wave heights and their speeds, per wave-grid point.
     private(set) var height: [Float]
@@ -47,6 +49,19 @@ public final class OrbFluid {
     public private(set) var time: Double?
 
     public var motion: OrbTheme.Motion
+    /// Which model moves the surface (`FluidModel`): the wave grid, or a
+    /// droplet's shape modes (`OrbDroplet`). Switching starts the surface
+    /// again at rest; the towers carry on.
+    public var model: FluidModel = .waves {
+        didSet { if model != oldValue { switchSurface() } }
+    }
+    /// The droplet, while `model` is `.droplet`.
+    private var droplet: OrbDroplet?
+    /// The droplet's idle jitter (`OrbLook.dropletIdleJitter`); nothing in
+    /// the wave grid.
+    public var idleJitter: Float = OrbLook.dropletIdleJitter {
+        didSet { droplet?.idleJitter = idleJitter }
+    }
     private var towers: [String: Tower] = [:]
 
     /// One tower: a spring chasing its magnet's pull, and where its foot pushes.
@@ -92,6 +107,7 @@ public final class OrbFluid {
         inverseDegree = sets.map { 1 / Float(max($0.count, 1)) }
         force = [Float](repeating: 0, count: count)
         renderParents = Array(levels.parents.dropFirst(count - 12))
+        gridTriangles = indices
         height = [Float](repeating: 0, count: count)
         speed = [Float](repeating: 0, count: count)
         self.motion = motion
@@ -124,6 +140,7 @@ public final class OrbFluid {
         }
         towers = [:]
         lingering = []
+        droplet?.reset()
         lag = .zero
         lagSpeed = .zero
         impacts = []
@@ -260,6 +277,12 @@ public final class OrbFluid {
             }
         }
 
+        // A droplet takes this step's forcing into its modes instead.
+        if let droplet {
+            droplet.step(dt: dt, time: t, motion: motion, force: force)
+            return
+        }
+
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
         // debug builds (the tests) ranges and checked subscripts cost far more.
@@ -319,6 +342,12 @@ public final class OrbFluid {
             for anchor in anchors {
                 let a = acos(min(max(simd_dot(points[i], anchor), -1), 1))
                 weight *= Self.smoothstep(clear, clear * 1.4, a)
+            }
+            // A droplet takes the same push into its modes (and caps its
+            // own speed).
+            if let droplet {
+                droplet.kick(point: i, by: -strength * weight)
+                continue
             }
             // However many clicks pile up on one spot, the surface there never
             // moves faster than `pushMaxSpeed` either way, so the waves stay
@@ -381,7 +410,8 @@ public final class OrbFluid {
     /// keeps its volume), then it wobbles back. Identity for a theme without
     /// `clickBodyWobble`, or with nothing recent.
     public func bodySquash() -> simd_float3x3 {
-        guard let now = time, motion.clickBodyWobble > 0 else { return matrix_identity_float3x3 }
+        // A droplet squashes in its own l = 2 mode instead.
+        guard droplet == nil, let now = time, motion.clickBodyWobble > 0 else { return matrix_identity_float3x3 }
         var out = simd_float3x3(0)
         var total: Float = 0
         for impact in impacts where now >= impact.time {
@@ -458,6 +488,7 @@ public final class OrbFluid {
     /// `waveMaxHeight`: wave-grid points first, then each finer point
     /// halfway between its parents.
     public func renderHeights() -> [Float] {
+        syncDroplet()
         let top = OrbLook.waveMaxHeight
         var out = height.map { top * tanh($0 / top) }
         out.reserveCapacity(height.count + renderParents.count)
@@ -469,6 +500,7 @@ public final class OrbFluid {
 
     /// The waves' energy: motion, stiffness and stretch, summed over the grid.
     public var energy: Double {
+        if let droplet { return droplet.energy }
         let c2 = Double(motion.waveSpeed * motion.waveSpeed)
         let ell2 = Double(spacing * spacing)
         var total = 0.0
@@ -498,6 +530,7 @@ public final class OrbFluid {
     /// The wave height over a rest-frame direction: the nearest wave-grid
     /// point's, softly limited as drawn.
     public func waveHeight(at direction: SIMD3<Float>) -> Float {
+        syncDroplet()
         var best = 0, bestDot = -Float.infinity
         for (i, p) in points.enumerated() {
             let d = simd_dot(p, direction)
@@ -510,6 +543,34 @@ public final class OrbFluid {
     /// Recent rocks' landings: where, how hard, and when.
     var recentImpacts: [JellyChunks.Impact] {
         impacts.map { JellyChunks.Impact(direction: $0.direction, share: $0.share, time: $0.time) }
+    }
+
+    /// The whole body's offset from the middle just now (object space): a
+    /// droplet's l = 1 jitter, which everything on it rides along with.
+    /// Zero for the wave grid.
+    public func bodyOffset() -> SIMD3<Float> { droplet?.bodyOffset ?? .zero }
+
+    /// The droplet, for tests.
+    var dropletModel: OrbDroplet? { droplet }
+
+    /// Copies a droplet's surface into the wave grid's heights, which every
+    /// reading of the surface goes through.
+    private func syncDroplet() {
+        guard let droplet, droplet.revision != syncedRevision else { return }
+        droplet.heights(into: &height)
+        syncedRevision = droplet.revision
+    }
+    private var syncedRevision = -1
+
+    /// A new model starts from rest: flat, still, the body in the middle.
+    private func switchSurface() {
+        for i in height.indices {
+            height[i] = 0
+            speed[i] = 0
+        }
+        droplet = model == .droplet ? OrbDroplet(points: points, triangles: gridTriangles) : nil
+        droplet?.idleJitter = idleJitter
+        syncedRevision = -1
     }
 
     /// Starts again at rest at the next `advance`, whatever the time: for

@@ -67,6 +67,30 @@ if let i = rest.firstIndex(of: "--spin"), i + 1 < rest.count {
     extraSpin = Float(rest[i + 1]) ?? 0
     rest.removeSubrange(i...(i + 1))
 }
+// Which model moves the surface. Waves by default, so stills taken before
+// the droplet existed still compare like for like.
+var fluidModel = FluidModel.waves
+if let i = rest.firstIndex(of: "--fluid"), i + 1 < rest.count {
+    guard let model = FluidModel(rawValue: rest[i + 1]) else {
+        FileHandle.standardError.write("unknown fluid \(rest[i + 1]); waves or droplet\n".data(using: .utf8)!)
+        exit(2)
+    }
+    fluidModel = model
+    rest.removeSubrange(i...(i + 1))
+}
+// The droplet's idle jitter (`OrbLook.dropletIdleJitter`, 0 by default).
+var idleJitter: Float?
+if let i = rest.firstIndex(of: "--jitter"), i + 1 < rest.count {
+    idleJitter = Float(rest[i + 1])
+    rest.removeSubrange(i...(i + 1))
+}
+// How long after the rock or raindrop lands to render (the click and rain
+// scenarios), in seconds.
+var after: Double?
+if let i = rest.firstIndex(of: "--after"), i + 1 < rest.count {
+    after = Double(rest[i + 1])
+    rest.removeSubrange(i...(i + 1))
+}
 guard let theme = OrbTheme.named(themeID) else {
     let names = OrbTheme.all.map(\.id).joined(separator: ", ")
     FileHandle.standardError.write("unknown theme \(themeID); one of \(names)\n".data(using: .utf8)!)
@@ -88,6 +112,8 @@ guard let device = MTLCreateSystemDefaultDevice() else {
     exit(1)
 }
 let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: theme)
+renderer.fluid.model = fluidModel
+if let idleJitter { renderer.fluid.idleJitter = idleJitter }
 if demoMarks {
     // The demo's wait started half a minute before the frame, on the clock
     // offscreen renders run on, so its tower is mid-rattle.
@@ -288,20 +314,20 @@ func playRain(_ renderer: OrbRenderer, before time: Double) -> Double {
     let motion = renderer.theme.motion
     let drops = Raindrops(interval: motion.raindropInterval).drops(after: time - 120, through: time)
     let facing = drops.last { drop in
-        let view = OrbRenderer.objectDirection(forView: [0, 0, 1], time: drop.time + 0.35, rotationSpeed: motion.rotationSpeed)
+        let view = OrbRenderer.objectDirection(forView: [0, 0, 1], time: drop.time + (after ?? 0.35), rotationSpeed: motion.rotationSpeed)
         return simd_dot(view, drop.direction) > 0.75
     }
     let landed = facing?.time ?? time
     renderer.fluid.advance(to: landed - 3, marks: [])
-    play(renderer, from: landed - 3, to: landed + 0.35) { _ in [] }
-    return landed + 0.35
+    play(renderer, from: landed - 3, to: landed + (after ?? 0.35)) { _ in [] }
+    return landed + (after ?? 0.35)
 }
 
 /// No sessions; a firm trackpad press in the middle of the ball 0.2 s before `time`.
 func playClick(_ renderer: OrbRenderer, until time: Double, rings: Bool) {
     let motion = renderer.theme.motion
     // Just after the jet, or long enough for the last ring to be out.
-    let lead = rings ? 2 * motion.clickPulseGap + 0.4 : 0.6
+    let lead = after ?? (rings ? 2 * motion.clickPulseGap + 0.4 : 0.6)
     let middle = OrbRenderer.objectDirection(forView: [0, 0, 1], time: time - lead, rotationSpeed: motion.rotationSpeed)
     // Any demo marks stay (with `--demo-marks`), to show a click among them.
     let marks = renderer.marks
