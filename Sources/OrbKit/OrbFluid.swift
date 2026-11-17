@@ -286,7 +286,7 @@ public final class OrbFluid {
         // The wave equation, semi-implicit Euler: speeds first, then heights.
         // Raw pointers and plain loops: this runs 60 times a second, and in
         // debug builds (the tests) ranges and checked subscripts cost far more.
-        let c2 = motion.waveSpeed * motion.waveSpeed
+        let c = motion.waveSpeed * FluidModel.waves.speed, c2 = c * c
         let laplace = 4 / (spacing * spacing)
         let gamma = motion.waveDamping, k = motion.waveStiffness
         height.withUnsafeMutableBufferPointer { hb in
@@ -504,7 +504,7 @@ public final class OrbFluid {
     /// The waves' energy: motion, stiffness and stretch, summed over the grid.
     public var energy: Double {
         if let droplet { return droplet.energy }
-        let c2 = Double(motion.waveSpeed * motion.waveSpeed)
+        let c2 = Double(motion.waveSpeed * FluidModel.waves.speed * motion.waveSpeed * FluidModel.waves.speed)
         let ell2 = Double(spacing * spacing)
         var total = 0.0
         for i in height.indices {

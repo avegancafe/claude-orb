@@ -6,6 +6,19 @@ import Testing
 /// The droplet: Rayleigh's shape modes with Lamb's damping, the body's
 /// jitter, and the switch back to the wave grid.
 struct DropletTests {
+    @Test func eachFluidHasItsOwnSpeedAndTheDropletsTimeStretches() {
+        #expect(FluidModel.waves.speed == 1)
+        #expect(FluidModel.droplet.speed < 1)
+        // Frequency and damping scale together: each swing dies by the same
+        // share, it just takes longer.
+        let p = OrbDroplet.parameters(for: .standard)
+        let ratio = p.gamma / p.omega
+        let unscaled = 6 * OrbTheme.Motion.standard.waveSpeed * OrbTheme.Motion.standard.waveSpeed
+        let base = (unscaled / 8).squareRoot() * OrbLook.dropletFrequencyScale
+        #expect(abs(p.omega - base * FluidModel.droplet.speed) < 1e-5)
+        #expect(abs(ratio - (OrbTheme.Motion.standard.waveDamping / 10 * OrbLook.dropletDampingScale) / base) < 1e-5)
+    }
+
     static let levels = FluidTests.levels
 
     static func fluid(_ motion: OrbTheme.Motion = FluidTests.dry) -> OrbFluid {

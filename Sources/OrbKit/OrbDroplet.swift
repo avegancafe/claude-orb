@@ -23,6 +23,17 @@ public enum FluidModel: String, CaseIterable, Sendable {
         self = stored.flatMap(Self.init(rawValue:)) ?? .default
     }
 
+    /// How fast this model's motion runs, as a multiple of its tuning: the
+    /// wave grid's rings travel at `speed` times the theme's wave speed, and
+    /// the droplet's wobble is time-stretched by it (every mode's frequency
+    /// and damping scaled together, so it swings the same way, only slower).
+    public var speed: Float {
+        switch self {
+        case .droplet: return OrbLook.dropletSpeed
+        case .waves: return OrbLook.wavesSpeed
+        }
+    }
+
     /// Name in the menu.
     public var title: String {
         switch self {
@@ -162,8 +173,9 @@ final class OrbDroplet {
     /// and slow); then it's scaled up to a small drop's quicker wobble.
     static func parameters(for motion: OrbTheme.Motion) -> Parameters {
         let gridOmega2 = 6 * motion.waveSpeed * motion.waveSpeed
-        let omega = (gridOmega2 / 8).squareRoot() * OrbLook.dropletFrequencyScale
-        let gamma = motion.waveDamping / 10 * OrbLook.dropletDampingScale
+        let speed = FluidModel.droplet.speed
+        let omega = (gridOmega2 / 8).squareRoot() * OrbLook.dropletFrequencyScale * speed
+        let gamma = motion.waveDamping / 10 * OrbLook.dropletDampingScale * speed
         let omega2 = omega * Float(8).squareRoot()
         return Parameters(omega: omega, gamma: gamma,
                           bodyFrequency: OrbLook.dropletBodyFrequency * omega2,
@@ -491,6 +503,10 @@ final class OrbDroplet {
 extension OrbLook {
     /// The highest shape mode kept: finer detail than ~π/L is never drawn.
     public static let dropletMaxDegree = 14
+    /// The droplet's speed (`FluidModel.speed`): below 1 it wobbles slower.
+    public static let dropletSpeed: Float = 0.5
+    /// The wave grid's speed (`FluidModel.speed`): 1 is its tuning as is.
+    public static let wavesSpeed: Float = 1
     /// How much quicker than the wave grid's l = 2 a droplet's squash
     /// rings: a small drop wobbles fast.
     public static let dropletFrequencyScale: Float = 7.3
