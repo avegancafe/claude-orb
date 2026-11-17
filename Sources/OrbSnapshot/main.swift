@@ -84,6 +84,13 @@ if let i = rest.firstIndex(of: "--jitter"), i + 1 < rest.count {
     idleJitter = Float(rest[i + 1])
     rest.removeSubrange(i...(i + 1))
 }
+// A clip: this many more frames after the still, 1/24 s apart, written
+// beside it as <out>-001.png and on, the fluid playing on between them.
+var clipFrames = 0
+if let i = rest.firstIndex(of: "--clip"), i + 1 < rest.count {
+    clipFrames = Int(rest[i + 1]) ?? 0
+    rest.removeSubrange(i...(i + 1))
+}
 // How long after the rock or raindrop lands to render (the click and rain
 // scenarios), in seconds.
 var after: Double?
@@ -221,6 +228,25 @@ if args.count > 4, let frames = Int(args[4]), frames > 0 {
     let seconds = Date().timeIntervalSince(start)
     print(String(format: "%.3f ms per frame over %d frames, back to back", seconds / Double(frames) * 1000, frames))
 }
+
+for k in stride(from: 1, through: clipFrames, by: 1) {
+    let later = Double(k) / 24
+    let frame = try renderer.renderOffscreen(width: side, height: side, time: frameTime + later, spinTime: spinTime + later)
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    frame.getBytes(&pixels, bytesPerRow: side * 4, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+    let path = (outPath as NSString).deletingPathExtension + String(format: "-%03d.png", k)
+    guard
+        let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: bitmapInfo),
+        let image = context.makeImage(),
+        let destination = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { exit(1) }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { exit(1) }
+}
+if clipFrames > 0 { print("wrote \(clipFrames) more frames, 1/24 s apart") }
 
 /// Four made-up sessions on the side facing the viewer at `time`.
 func demoSessionMarks(at time: Double) -> [Mark] {

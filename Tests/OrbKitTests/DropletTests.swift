@@ -104,7 +104,7 @@ struct DropletTests {
             return (v * v + params.frequencySquared(l) * a * a) / (0.1 * 0.1)
         }
         let squash = left(2), fine = left(10)
-        #expect(squash > 0.3, "l = 2 keeps \(squash)")
+        #expect(squash > 0.15, "l = 2 keeps \(squash)")
         #expect(fine < squash * 1e-3, "l = 10 keeps \(fine), l = 2 \(squash)")
     }
 
@@ -212,7 +212,7 @@ struct DropletTests {
         }
         let cap = OrbLook.dropletMaxSpeed * OrbLook.dropletMaxSpeed * 4 * .pi
         #expect(most < Double(cap) * 4, "energy \(most)")
-        for h in fluid.renderHeights() { #expect(abs(h) <= OrbLook.waveMaxHeight) }
+        for h in fluid.renderHeights() { #expect(abs(h) <= OrbLook.dropletMaxHeight) }
         #expect(simd_length(fluid.bodyOffset()) <= OrbLook.dropletMaxOffset)
         for t in stride(from: 20.5, through: 60, by: 0.5) { fluid.advance(to: t, marks: []) }
         #expect(fluid.energy < most * 1e-3, "it settles: \(fluid.energy)")

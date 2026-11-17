@@ -193,14 +193,19 @@ final class OrbDroplet {
         }
         if any {
             // The change in speed this step, weighted by each point's share
-            // of the sphere: Δv_i = dt·f_i + kicks_i.
-            var step = dt
+            // of the sphere: Δv_i = dt·f_i·forceGain + kicks_i·kickGain. Both
+            // are scaled up (`dropletForceGain`, `dropletKickGain`): a push
+            // spread over a whole small drop moves it far less than the same
+            // push on one patch of a sea.
+            var step = dt * OrbLook.dropletForceGain / OrbLook.dropletKickGain
             force.withUnsafeBufferPointer { f in
                 pending.withUnsafeBufferPointer { p in
                     work.withUnsafeMutableBufferPointer { w in
                         basis.weights.withUnsafeBufferPointer { q in
                             vDSP_vsma(f.baseAddress!, 1, &step, p.baseAddress!, 1, w.baseAddress!, 1, vDSP_Length(n))
                             vDSP_vmul(w.baseAddress!, 1, q.baseAddress!, 1, w.baseAddress!, 1, vDSP_Length(n))
+                            var gain = OrbLook.dropletKickGain
+                            vDSP_vsmul(w.baseAddress!, 1, &gain, w.baseAddress!, 1, vDSP_Length(n))
                         }
                     }
                 }
@@ -488,17 +493,33 @@ extension OrbLook {
     /// rings: a small drop wobbles fast.
     public static let dropletFrequencyScale: Float = 3
     /// How much heavier Lamb's damping is than the wave grid's l = 2 damping.
-    public static let dropletDampingScale: Float = 2
+    public static let dropletDampingScale: Float = 1
     /// The whole body's spring back to the middle, as a share of l = 2's
     /// frequency, and its damping as a share of l = 2's: a weak tether.
     public static let dropletBodyFrequency: Float = 0.6
     public static let dropletBodyDamping: Float = 1.2
+    /// How much harder a kick (a click or a raindrop) drives the droplet
+    /// than the same push would the wave grid, where it lands on one patch
+    /// instead of the whole drop.
+    public static let dropletKickGain: Float = 14
+    /// The same for the steady pushes (tower feet, the slosh): gentler, so
+    /// a few working sessions keep it trembling rather than lumpy.
+    public static let dropletForceGain: Float = 5
+    /// A push narrower than a click (`clickRadius`) is boosted by
+    /// (clickRadius / radius)^this into a droplet: its share of the whole
+    /// drop is so small that a raindrop would otherwise not show at all.
+    /// 2 counts a push by its strength, not its area.
+    public static let dropletNarrowPushBoost: Float = 2
+    /// How far a droplet's surface may rise or sink (core radii), softly
+    /// (the wave grid's is `waveMaxHeight`): a squash of the whole drop
+    /// only reads at the silhouette, so it needs more room than a ripple.
+    public static let dropletMaxHeight: Float = 0.14
     /// How far the body may jitter from the middle (core radii), softly.
-    public static let dropletMaxOffset: Float = 0.04
+    public static let dropletMaxOffset: Float = 0.06
     /// The surface's mean speed (core radii per second, rms over the
     /// sphere) and the body's speed are never pushed past these.
-    public static let dropletMaxSpeed: Float = 0.6
-    public static let dropletMaxBodySpeed: Float = 0.3
+    public static let dropletMaxSpeed: Float = 1.2
+    public static let dropletMaxBodySpeed: Float = 0.5
     /// Idle jitter: tiny random kicks on l = 1...3 each step, so a droplet
     /// left alone trembles (core radii per second per √second). 0: still.
     public static let dropletIdleJitter: Float = 0
