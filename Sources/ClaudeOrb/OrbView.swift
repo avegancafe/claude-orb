@@ -41,6 +41,14 @@ final class OrbView: MTKView, MTKViewDelegate {
             needsPose = true
         }
     }
+    /// Which model moves the fluid's surface. Takes effect on the next tick.
+    var fluidModel: FluidModel {
+        get { renderer.fluid.model }
+        set {
+            renderer.fluid.model = newValue
+            needsPose = true
+        }
+    }
     /// The drawable size the last pose was drawn at, to redraw on a resize.
     private var lastDrawnSize: CGSize = .zero
     /// Set when the marks change, so the next tick draws them.

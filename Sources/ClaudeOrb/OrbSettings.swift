@@ -47,6 +47,7 @@ struct OrbSettings {
         static let size = "orb.size"
         static let placement = "orb.placement"
         static let theme = "orb.theme"
+        static let fluid = "orb.fluid"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -66,6 +67,13 @@ struct OrbSettings {
     var theme: OrbTheme {
         get { defaults.string(forKey: Key.theme).flatMap(OrbTheme.named) ?? .default }
         nonmutating set { defaults.set(newValue.id, forKey: Key.theme) }
+    }
+
+    /// Which model moves the fluid. The droplet by default while it's being
+    /// tried out; the wave grid is one click away in the menu.
+    var fluid: FluidModel {
+        get { FluidModel(stored: defaults.string(forKey: Key.fluid)) }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Key.fluid) }
     }
 
     var placement: SavedPlacement? {
