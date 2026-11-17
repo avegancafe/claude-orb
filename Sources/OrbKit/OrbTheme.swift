@@ -38,6 +38,11 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var fillLevel: Float = OrbLook.ferrofluidFillLevel
         public var glintStrength: Float = OrbLook.ferrofluidGlintStrength
         public var glintShininess: Float = OrbLook.ferrofluidGlintShininess
+        /// The white outline round the silhouette: width in points (0 for
+        /// none), brightness, and the widest it may get in core radii.
+        public var outlinePoints: Float = OrbLook.ferrofluidOutlinePoints
+        public var outlineLevel: Float = OrbLook.ferrofluidOutlineLevel
+        public var outlineMaxWidth: Float = OrbLook.ferrofluidOutlineMaxWidth
 
         public init() {}
     }
@@ -230,6 +235,9 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
     public var outlineWidth: Float {
         switch shading {
         case .cel(let cel): return cel.outlineWidth
+        // Set in points, so its width in core radii depends on the orb's
+        // size; this is the most it can be.
+        case .gloss(let gloss): return gloss.outlinePoints > 0 ? gloss.outlineMaxWidth : 0
         default: return 0
         }
     }

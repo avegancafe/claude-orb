@@ -49,6 +49,14 @@ public enum OrbLook {
     /// The light's own tight, white glint on top.
     public static let ferrofluidGlintStrength: Float = 0.9
     public static let ferrofluidGlintShininess: Float = 220
+    /// A thin white outline round the silhouette (body and towers), so the
+    /// black shape reads cleanly against a dark desktop as it turns. Its
+    /// width in points, whatever the orb's size, and its brightness.
+    public static let ferrofluidOutlinePoints: Float = 2
+    public static let ferrofluidOutlineLevel: Float = 1
+    /// The widest the outline may get, in core radii (it's set in points,
+    /// so it's widest on the smallest orb); room is kept for it in the view.
+    public static let ferrofluidOutlineMaxWidth: Float = 0.04
 
     // MARK: J2 Navy theme (one navy, semi-gloss, a cool rim)
 

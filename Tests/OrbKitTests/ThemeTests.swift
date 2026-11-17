@@ -75,6 +75,22 @@ struct ThemeTests {
         #expect(bright > 20, "only \(bright) bright reflection pixels")
     }
 
+    @Test(arguments: [0.0, 7.3])
+    func ferrofluidSilhouetteHasAWhiteOutline(time: Double) throws {
+        // Coming in from the left edge, the first few pixels on the orb are
+        // the white outline, so the black shape reads against a dark desktop.
+        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, theme: .ferrofluid)
+        var rows = 0, outlined = 0
+        for y in stride(from: 0, to: size, by: 2) {
+            guard let x = (0..<size).first(where: { pixel($0, y).a == 255 }) else { continue }
+            rows += 1
+            let edge = (x..<min(x + 3, size)).map { Self.luma(pixel($0, y)) }.max() ?? 0
+            if edge > 0.8 { outlined += 1 }
+        }
+        #expect(rows > 40)
+        #expect(Double(outlined) / Double(rows) > 0.9, "only \(outlined) of \(rows) rows start with the white outline")
+    }
+
     static func chroma(_ p: Pixel) -> Double {
         Double(max(p.r, p.g, p.b) - min(p.r, p.g, p.b)) / 255
     }

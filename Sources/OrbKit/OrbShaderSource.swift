@@ -21,7 +21,7 @@ struct Uniforms {
     float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
     float4 celThresholds; // where bands 1, 2, 3 begin
     float4 celTones;      // bands 0...3, as multipliers on the colour
-    float4 outline;       // x outer ink width, y unused, z interior line width, w object units per NDC depth
+    float4 outline;       // x outer ink width (Cel, Gloss), y unused, z interior line width, w object units per NDC depth
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
     // The stylized models' own block. style: x time (wall-clock seconds,
@@ -49,7 +49,8 @@ struct Uniforms {
     // Gloss (4): A x fresnel base, y ground level, z sky level; B xy the
     //   studio's horizon band (reflected y), zw the softbox's edge (cosines);
     //   C x softbox level, yz the fill strip's edge, w its level; D x glint
-    //   strength, y glint shininess. No clock.
+    //   strength, y glint shininess, z the outline's level (white at 1; its
+    //   width is outline.x, from points). No clock.
     float4 style;
     float4 styleA;
     float4 styleB;
@@ -593,6 +594,8 @@ static float4 shade(VertexOut in, float3 base, constant Uniforms &U, constant fl
 }
 
 static float3 inkColour(constant Uniforms &U) {
+    // Gloss outlines its black body in white (a neutral level), not a darker body colour.
+    if (int(U.shading.x) == 4) { return float3(saturate(U.styleD.z)); }
     return saturate(U.color.rgb * U.cel.w);
 }
 
