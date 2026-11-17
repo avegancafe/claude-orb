@@ -199,6 +199,55 @@ struct SessionStoreTests {
         #expect(store.sessions["s1"]?.endedAt == Self.date(limit))
     }
 
+    @Test func aSessionEndedBySilenceWakesOnItsNextEvent() throws {
+        // A long-running session (e.g. in the desktop app) goes quiet past the
+        // silence limit and is ended, but its process lives on and it talks
+        // again: it's evidently alive, so it reopens and can wait again.
+        var store = SessionStore()
+        store.apply(event("Stop", at: 0, ppid: 0))
+        let limit = SessionStore.silenceLimit
+        store.tick(now: Self.date(limit + 60), isRunning: { _ in false })
+        let anchor = try #require(store.sessions["s1"]?.anchor)
+        #expect(store.sessions["s1"]?.endedAt != nil)
+
+        store.apply(event("UserPromptSubmit", at: limit + 100, ppid: 777))
+        #expect(store.sessions["s1"]?.endedAt == nil)
+        #expect(state(store) == .working)
+        store.apply(event("PreToolUse", "AskUserQuestion", at: limit + 101, questions: ["Now?"], ppid: 777))
+        let session = try #require(store.sessions["s1"])
+        #expect(session.liveState == .waiting)
+        #expect(session.anchor == anchor)
+    }
+
+    @Test func aSessionEndedByAGoneProcessWakesOnItsNextEvent() {
+        var store = SessionStore()
+        store.apply(event("PreToolUse", "Bash", at: 0, ppid: 4242))
+        store.tick(now: Self.date(15), isRunning: { _ in false })
+        #expect(store.sessions["s1"]?.endedAt == Self.date(15))
+        // A late event from before the end doesn't count...
+        store.apply(event("PostToolUse", "Bash", at: 10, ppid: 4242))
+        #expect(store.sessions["s1"]?.endedAt == Self.date(15))
+        // ...but one after it does.
+        store.apply(event("PermissionRequest", "Bash", at: 20, ppid: 4242))
+        #expect(store.sessions["s1"]?.endedAt == nil)
+        #expect(state(store) == .waiting)
+    }
+
+    @Test func aHistoryRecordEndedBeforeItsLastEventLoadsOpen() throws {
+        var session = OrbSession(id: "s1", anchor: [0, 0, 1], at: Self.date(0), parentPID: 1, cwd: nil)
+        session.lastEventAt = Self.date(500)
+        session.endedAt = Self.date(100)
+        #expect(SessionRecord(session).session?.endedAt == nil)
+        session.endedAt = Self.date(600)
+        #expect(SessionRecord(session).session?.endedAt == Self.date(600))
+        // An explicit SessionEnd stays ended whatever came after.
+        session.endedAt = Self.date(100)
+        session.endedBySessionEnd = true
+        let record = SessionRecord(session)
+        let decoded = try JSONDecoder().decode(SessionRecord.self, from: JSONEncoder().encode(record))
+        #expect(decoded.session?.endedAt == Self.date(100))
+    }
+
     @Test func aWaitingSessionWhoseProcessHasGoneStopsWaiting() {
         var store = SessionStore()
         store.apply(event("PreToolUse", "AskUserQuestion", at: 0, ppid: 4242))

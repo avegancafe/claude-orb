@@ -26,8 +26,13 @@ public struct OrbSession: Equatable, Sendable {
     /// it are already counted (see `SessionStore.seed(from:)`).
     public var lastEventNanos: UInt64 = 0
     /// When the session ended: SessionEnd, its process gone, or a long
-    /// silence (see `SessionStore.tick`). Cleared if the session is resumed.
+    /// silence (see `SessionStore.tick`). Cleared if the session is resumed,
+    /// or, unless it ended with a SessionEnd, by any later event.
     public var endedAt: Date?
+    /// True when it ended with an explicit SessionEnd, which only a resume
+    /// undoes. An end inferred from a gone process or a long silence is undone
+    /// by the session's next event: it's evidently still alive.
+    public var endedBySessionEnd = false
     public var liveState: LiveState
     /// The point on the orb's surface (a unit vector) where this session's
     /// marks are made. Fixed once assigned.

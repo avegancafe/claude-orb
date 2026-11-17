@@ -46,6 +46,9 @@ public struct SessionRecord: Codable, Equatable, Sendable {
     /// or older file still loads; it's then derived from `lastEventAt`.
     public var lastEventNanos: UInt64?
     public var endedAt: Date?
+    /// Whether it ended with an explicit SessionEnd. Optional so an older
+    /// file still loads; missing means the end was inferred.
+    public var endedBySessionEnd: Bool?
     public var questionCount: Int
     public var questionTimes: [Date]
     public var workSeconds: Double
@@ -60,6 +63,7 @@ public struct SessionRecord: Codable, Equatable, Sendable {
         lastEventAt = session.lastEventAt
         lastEventNanos = session.lastEventNanos
         endedAt = session.endedAt
+        endedBySessionEnd = session.endedAt == nil ? nil : session.endedBySessionEnd
         questionCount = session.questionCount
         questionTimes = session.questionTimes
         workSeconds = session.workSeconds
@@ -81,7 +85,10 @@ public struct SessionRecord: Codable, Equatable, Sendable {
         var session = OrbSession(id: id, anchor: anchor, at: startedAt, parentPID: parentPID, cwd: cwd)
         session.lastEventAt = lastEventAt
         session.lastEventNanos = lastEventNanos ?? UInt64(max(0, lastEventAt.timeIntervalSince1970) * 1e9)
-        session.endedAt = endedAt
+        session.endedBySessionEnd = endedBySessionEnd ?? false
+        // An inferred end before the session's last event was already undone
+        // by that event (older versions missed this).
+        if let endedAt, session.endedBySessionEnd || endedAt >= lastEventAt { session.endedAt = endedAt }
         session.questionCount = max(0, questionCount)
         session.questionTimes = questionTimes
         session.workSeconds = max(0, workSeconds)
