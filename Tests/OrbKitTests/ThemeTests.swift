@@ -19,6 +19,20 @@ struct ThemeTests {
         // Most coloured pixels (not near-grey highlights) sit near the theme
         // colour's hue: lighting changes brightness, not hue.
         let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, theme: theme)
+        if Self.isAchromatic(theme) {
+            // A neutral body (glossy black) has no hue to keep: it stays
+            // neutral, its reflections adding no second colour.
+            var opaque = 0, coloured = 0
+            for y in 0..<size {
+                for x in 0..<size where pixel(x, y).a == 255 {
+                    opaque += 1
+                    if Self.chroma(pixel(x, y)) > 0.04 { coloured += 1 }
+                }
+            }
+            #expect(opaque > 1000)
+            #expect(Double(coloured) / Double(opaque) < 0.02, "\(theme.name): \(coloured) of \(opaque) pixels are tinted")
+            return
+        }
         let want = OffscreenRenderTests.hue(OffscreenRenderTests.pixel(theme.color))
         var near = 0, coloured = 0
         for y in 0..<size {
@@ -33,6 +47,32 @@ struct ThemeTests {
         }
         #expect(coloured > 1000)
         #expect(Double(near) / Double(coloured) > 0.95, "\(theme.name): only \(near) of \(coloured) near \(want)°")
+    }
+
+    /// Whether a theme's one colour is a neutral (black, grey), with no hue.
+    static func isAchromatic(_ theme: OrbTheme) -> Bool {
+        chroma(OffscreenRenderTests.pixel(theme.color)) < 0.02
+    }
+
+    // MARK: Ferrofluid
+
+    @Test(arguments: [0.0, 7.3])
+    func ferrofluidIsGlossyBlack(time: Double) throws {
+        // Like the real thing: mostly black, with bright reflections of the
+        // studio and the light on it. A flat black disc would fail the second.
+        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, theme: .ferrofluid)
+        var opaque = 0, dark = 0, bright = 0
+        for y in 0..<size {
+            for x in 0..<size where pixel(x, y).a == 255 {
+                opaque += 1
+                let l = Self.luma(pixel(x, y))
+                if l < 0.15 { dark += 1 }
+                if l > 0.7 { bright += 1 }
+            }
+        }
+        #expect(opaque > 1000)
+        #expect(Double(dark) / Double(opaque) > 0.6, "only \(dark) of \(opaque) pixels are dark")
+        #expect(bright > 20, "only \(bright) bright reflection pixels")
     }
 
     static func chroma(_ p: Pixel) -> Double {

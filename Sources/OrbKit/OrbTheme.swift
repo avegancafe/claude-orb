@@ -18,6 +18,28 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         /// A risograph print: one ink in halftone dots on paper of the same
         /// colour, lit by drifting underwater caustics.
         case urchin(Urchin)
+        /// A black mirror: a reflected studio weighted by fresnel, and a
+        /// tight glint. Ferrofluid.
+        case gloss(Gloss)
+    }
+
+    /// Glossy black, like real ferrofluid: nearly all of its look is the
+    /// studio it reflects (a sky/ground gradient and two softboxes), dark
+    /// facing the viewer and bright towards the edges. Every value is from
+    /// `OrbLook`; the reflections are neutral, so the body keeps one colour.
+    public struct Gloss: Equatable, Sendable {
+        public var fresnelBase: Float = OrbLook.ferrofluidFresnelBase
+        public var groundLevel: Float = OrbLook.ferrofluidGroundLevel
+        public var skyLevel: Float = OrbLook.ferrofluidSkyLevel
+        public var horizon: ClosedRange<Float> = OrbLook.ferrofluidHorizon
+        public var softboxEdge: ClosedRange<Float> = OrbLook.ferrofluidSoftboxEdge
+        public var softboxLevel: Float = OrbLook.ferrofluidSoftboxLevel
+        public var fillEdge: ClosedRange<Float> = OrbLook.ferrofluidFillEdge
+        public var fillLevel: Float = OrbLook.ferrofluidFillLevel
+        public var glintStrength: Float = OrbLook.ferrofluidGlintStrength
+        public var glintShininess: Float = OrbLook.ferrofluidGlintShininess
+
+        public init() {}
     }
 
     /// See-through red jello: light absorbed along its path through the
@@ -217,10 +239,11 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
 
     // MARK: Themes
 
-    /// The default: a semi-matte orange ferrofluid, moving continuously.
+    /// The default: glossy black ferrofluid, like the real thing, moving
+    /// continuously.
     public static let ferrofluid = OrbTheme(
-        id: "ferrofluid", name: "Ferrofluid", color: OrbLook.color, ambient: OrbLook.ambient,
-        shading: .smooth(Smooth(roughness: OrbLook.roughness, specularStrength: OrbLook.specularStrength)),
+        id: "ferrofluid", name: "Ferrofluid", color: OrbLook.ferrofluidColor, ambient: OrbLook.ferrofluidAmbient,
+        shading: .gloss(Gloss()),
         motion: .standard, stepRate: nil, framesPerSecond: OrbLook.framesPerSecond)
 
     /// J2 Brand Navy: the ferrofluid's physics in one deep navy, semi-gloss,

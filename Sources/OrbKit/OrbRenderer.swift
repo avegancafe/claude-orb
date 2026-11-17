@@ -34,6 +34,7 @@ enum ShadingModel: Float {
     case cel = 1
     case jelly = 2
     case urchin = 3
+    case gloss = 4
 }
 
 public enum OrbRendererError: Error {
@@ -574,6 +575,12 @@ extension OrbUniforms {
             u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
             u.styleE = [r.minDotPixels, r.lightLevel, 0, r.bubbleRing]
             u.styleF = [r.paperGrain, 0, 0, 0]
+        case .gloss(let g):
+            u.shading = [ShadingModel.gloss.rawValue, 0, 0, 0]
+            u.styleA = [g.fresnelBase, g.groundLevel, g.skyLevel, 0]
+            u.styleB = [g.horizon.lowerBound, g.horizon.upperBound, g.softboxEdge.lowerBound, g.softboxEdge.upperBound]
+            u.styleC = [g.softboxLevel, g.fillEdge.lowerBound, g.fillEdge.upperBound, g.fillLevel]
+            u.styleD = [g.glintStrength, g.glintShininess, 0, 0]
         }
         return u
     }
