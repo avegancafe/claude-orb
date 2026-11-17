@@ -61,7 +61,7 @@ struct HistoryTests {
         let alpha = try #require(decoded.sessions.first)
         // The latest event's folder and process win (the fixture's later events use the defaults).
         #expect(alpha.cwd == "/tmp/project" && alpha.parentPID == 100)
-        #expect(alpha.questionCount == 1 && alpha.lastQuestion == "Ship it?")
+        #expect(alpha.questionCount == 1)
         #expect(alpha.questionTimes == [SessionStoreTests.date(6)])
         #expect(alpha.workSeconds == 1 + 2.5)  // the prompt and the Bash call; answering isn't work
         #expect(alpha.endedAt == SessionStoreTests.date(60))
@@ -76,9 +76,10 @@ struct HistoryTests {
         let first = try #require((object["sessions"] as? [[String: Any]])?.first)
         #expect(Set(first.keys).isSuperset(of: [
             "id", "anchor", "cwd", "startedAt", "lastEventAt", "endedAt", "questionCount", "questionTimes",
-            "workSeconds", "lastQuestion", "parentPID",
+            "workSeconds", "parentPID",
         ]))
         #expect(first["liveState"] == nil && first["waitingSince"] == nil, "live state isn't persisted")
+        #expect(first["lastQuestion"] == nil, "no question text is kept")
     }
 
     @Test func loadedSessionsComeBackDoneWithTheirAnchors() throws {
@@ -107,7 +108,7 @@ struct HistoryTests {
     @Test func aSessionStillWaitingAcrossARelaunchKeepsWaiting() throws {
         // Beta asked for permission and nobody has answered yet when the orb
         // quits. History doesn't save live state, but the event file still
-        // has the request: replaying it brings the wait (and the pin) back.
+        // has the request: replaying it brings the wait back.
         let original = Self.store(Self.morning)
         var reloaded = try Self.reloaded(original)
         #expect(reloaded.sessions["beta"]?.liveState == .done, "nothing replayed yet")
@@ -116,7 +117,6 @@ struct HistoryTests {
         let beta = try #require(reloaded.sessions["beta"])
         #expect(beta.liveState == .waiting)
         #expect(beta.waitingSince == original.sessions["beta"]?.waitingSince)
-        #expect(beta.waitingReason == .permission(tool: "Bash"))
         #expect(beta.questionCount == 1, "restored, not counted again")
         #expect(changes.last == LiveStateChange(
             sessionID: "beta", from: .working, to: .waiting, at: SessionStoreTests.date(53)))
@@ -204,6 +204,20 @@ struct HistoryTests {
     @Test func newerVersionIsRefused() throws {
         let data = Data(#"{"version":2,"exportedAt":0,"sessions":[],"somethingNew":true}"#.utf8)
         #expect(throws: HistoryError.newerVersion(2)) { try OrbHistory.decode(data) }
+    }
+
+    @Test func anOlderFileWithQuestionTextStillLoads() throws {
+        // Files written before the peek was removed carry each session's
+        // last question; it's read past and dropped.
+        let data = Data(#"""
+            {"version":1,"exportedAt":0,"sessions":[{"id":"old","anchor":[0,0,1],"startedAt":0,"lastEventAt":10,
+            "questionCount":1,"questionTimes":[5],"workSeconds":30,"lastQuestion":"Ship it?","parentPID":100}]}
+            """#.utf8)
+        let history = try OrbHistory.decode(data)
+        let session = try #require(history.sessions.first?.session)
+        #expect(session.id == "old" && session.questionCount == 1 && session.workSeconds == 30)
+        let resaved = try #require(try JSONSerialization.jsonObject(with: history.encoded()) as? [String: Any])
+        #expect(((resaved["sessions"] as? [[String: Any]])?.first?["lastQuestion"]) == nil)
     }
 
     @Test(arguments: ["", "not json", "[]", #"{"sessions":[]}"#, #"{"version":1}"#, #"{"version":0,"exportedAt":0,"sessions":[]}"#])

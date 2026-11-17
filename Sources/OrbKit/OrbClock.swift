@@ -7,7 +7,7 @@
 /// - `time`: seconds since the animation started;
 /// - `wallTime`: the clock the fluid runs on (towers, waves, raindrops,
 ///   clicks), as session events are;
-/// - `spinTime`: the rotation, which holds still while a peek is open.
+/// - `spinTime`: the rotation, which holds while the user drags the orb.
 ///
 /// When stepped, the three values are exactly the same throughout a step, so
 /// the renderer draws the same pose (and a frame that would repeat it can be
@@ -21,7 +21,7 @@ public struct OrbClock {
     public private(set) var time: Double = 0
     /// Seconds since the reference date, sampled once when the pose began.
     public private(set) var wallTime: Double = 0
-    /// The spin's clock: advances with `time`, but not while paused.
+    /// The spin's clock: advances with `time`, scaled by `spinRate`.
     public private(set) var spinTime: Double = 0
     private var started = false
 
@@ -35,7 +35,7 @@ public struct OrbClock {
     /// `spinRate` scales how fast the spin's clock runs (0...1: held while
     /// the user drags the orb, easing back in after), so it never jumps.
     @discardableResult
-    public mutating func tick(elapsed: Double, wall: () -> Double, spinPaused: Bool, spinRate: Double = 1) -> Bool {
+    public mutating func tick(elapsed: Double, wall: () -> Double, spinRate: Double = 1) -> Bool {
         let poseTime: Double
         if let stepRate, stepRate > 0 {
             let index = Int64((elapsed * stepRate).rounded(.down))
@@ -46,7 +46,7 @@ public struct OrbClock {
             step = nil
             poseTime = elapsed
         }
-        if started, !spinPaused { spinTime += max(poseTime - time, 0) * min(max(spinRate, 0), 1) }
+        if started { spinTime += max(poseTime - time, 0) * min(max(spinRate, 0), 1) }
         started = true
         time = poseTime
         wallTime = wall()

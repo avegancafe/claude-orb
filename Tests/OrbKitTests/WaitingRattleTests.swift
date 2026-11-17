@@ -5,7 +5,7 @@ import Testing
 @testable import OrbKit
 
 /// A waiting tower rattles side to side, like a shaken antenna, instead of
-/// bobbing harder; its pin rides the tip.
+/// bobbing harder.
 struct WaitingRattleTests {
     static let view = CGSize(width: 300, height: 300)
 
@@ -74,44 +74,15 @@ struct WaitingRattleTests {
         #expect(mark.rattle(at: 3.25) != mark.rattle(at: 3.25 + 1.0 / 12))
     }
 
-    @Test func thePinRidesTheTipAndCanStillBeClicked() throws {
-        let mark = Self.mark(.waiting)
-        // Find a moment the tip is well off to one side.
-        let t = stride(from: 1.0, to: 10, by: 0.01).max { simd_length(mark.rattle(at: $0)) < simd_length(mark.rattle(at: $1)) }!
-        let heads = OrbPins.heads([mark], heights: ["s": 0.4], at: t, towerWidth: OrbLook.towerWidth)
-        let head = try #require(heads["s"])
-        let still = OrbPins.head(of: mark, height: 0.4)
-        let tip = simd_normalize(mark.anchor + mark.rattle(at: t))
-        #expect(simd_dot(simd_normalize(head), tip) > 0.99999, "the pin stands along the rattled tip")
-        #expect(simd_distance(head, still) > 0.03, "and moves with it")
-        // Hit-testing finds it where it was drawn, not where it would stand still.
-        let spot = try #require(OrbPins.spots(marks: [mark], heads: heads, spinTime: 0, viewSize: Self.view).first)
-        let resting = try #require(OrbPins.spots(marks: [mark], spinTime: 0, viewSize: Self.view).first)
-        #expect(hypot(spot.centre.x - resting.centre.x, spot.centre.y - resting.centre.y) > 3)
-        #expect(OrbPins.hit(spot.centre, marks: [mark], heads: heads, spinTime: 0, viewSize: Self.view)?.sessionID == "s")
-    }
-
-    @Test func thePinsBaseStaysOnTheTower() {
-        // Off to the side, the stem still starts on the tower (no higher
-        // than its tip, a little lower where the tower slopes).
-        let mark = Self.mark(.waiting)
-        let d = simd_normalize(mark.anchor + simd_normalize(simd_cross(mark.anchor, [0, 1, 0])) * OrbLook.waitingRattle)
-        let base = OrbPins.base(of: mark, height: 0.4, along: d, towerWidth: OrbLook.towerWidth)
-        #expect(base < 1 + 0.4 + mark.valley && base > 1 + 0.4 * 0.85 + mark.valley)
-    }
-
-    @Test @MainActor func theRendererShakesAWaitingTowersPin() throws {
+    @Test @MainActor func theRendererShakesAWaitingTowersTip() throws {
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm)
         renderer.marks = [Self.mark(.waiting)]
-        var heads: [SIMD3<Float>] = []
+        var tips: [SIMD3<Float>] = []
         for k in 0..<12 {
             _ = try renderer.renderOffscreen(width: 64, height: 64, time: 2 + Double(k) / 30)
-            heads.append(try #require(renderer.pinHeads["s"]))
+            tips.append(try #require(renderer.towerTips["s"]))
         }
-        #expect(zip(heads, heads.dropFirst()).contains { simd_distance($0, $1) > 0.002 }, "the pin shakes")
-        renderer.marks = [Self.mark(.done)]
-        _ = try renderer.renderOffscreen(width: 64, height: 64, time: 3)
-        #expect(renderer.pinHeads.isEmpty)
+        #expect(zip(tips, tips.dropFirst()).contains { simd_distance($0, $1) > 0.002 }, "the tip shakes")
     }
 }

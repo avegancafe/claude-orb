@@ -8,7 +8,6 @@ struct OrbUniforms {
     var projection: simd_float4x4
     var tower: SIMD4<Float>
     var marks: SIMD4<Float>
-    var pin: SIMD4<Float>
     var material: SIMD4<Float>
     var color: SIMD4<Float>
     var lightDir: SIMD4<Float>
@@ -53,10 +52,8 @@ public final class OrbRenderer {
     private let radiusPipeline: MTLComputePipelineState
     private let normalPipeline: MTLComputePipelineState
     private let pipeline: MTLRenderPipelineState
-    private let pinPipeline: MTLRenderPipelineState
     private let outlinePipeline: MTLRenderPipelineState
     private let linePipeline: MTLRenderPipelineState?
-    private let pinOutlinePipeline: MTLRenderPipelineState
     private let spikePipeline: MTLRenderPipelineState
     private let spikeOutlinePipeline: MTLRenderPipelineState
     private let spikeVertexBuffer: MTLBuffer
@@ -64,9 +61,6 @@ public final class OrbRenderer {
     private let spikeIndexCount: Int
     /// The render mesh's unit points, for placing spike sites.
     private let meshPositions: [SIMD3<Float>]
-    private let pinVertexBuffer: MTLBuffer
-    private let pinIndexBuffer: MTLBuffer
-    private let pinIndexCount: Int
     private let depthState: MTLDepthStencilState
     private let positionBuffer: MTLBuffer
     private let indexBuffer: MTLBuffer
@@ -83,12 +77,12 @@ public final class OrbRenderer {
     private let winding: Float
     /// The fluid: waves and the towers magnets pull up.
     public let fluid: OrbFluid
-    /// Each tower's height as last drawn, by session, so pins are hit-tested
-    /// where they were drawn.
+    /// Each tower's height as last drawn, by session, so a click is
+    /// hit-tested against the towers where they were drawn.
     public private(set) var towerHeights: [String: Float] = [:]
-    /// Each pin's head as last drawn (rest frame), by session, so a pin on a
-    /// rattling tower is hit-tested where it was drawn.
-    public private(set) var pinHeads: [String: SIMD3<Float>] = [:]
+    /// Each tower's tip direction as last drawn (rest frame: leaning,
+    /// lagging, rattling and wiggling), by session, for the same.
+    public private(set) var towerTips: [String: SIMD3<Float>] = [:]
     /// Colour attachment 1: the solids' depth, for the ink passes to read.
     /// Tile memory only, never stored.
     private var solidDepth: MTLTexture?
@@ -110,6 +104,8 @@ public final class OrbRenderer {
     public private(set) var bristle: Bristle
     /// How many spikes the last frame drew (0 with nobody waiting).
     public private(set) var spikeCount = 0
+    /// Clicked towers wiggling (`kick` one with `wiggle(_:)`).
+    public private(set) var wiggles = TowerWiggles()
     /// Where the user has turned the orb, on top of its automatic spin (view
     /// space; see `OrbSpin`).
     public var rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
@@ -174,11 +170,9 @@ public final class OrbRenderer {
             return try device.makeRenderPipelineState(descriptor: descriptor)
         }
         pipeline = try make("Orb", "orb_vertex", "orb_fragment", writesDepthColour: true)
-        pinPipeline = try make("Pins", "pin_vertex", "pin_fragment", writesDepthColour: true)
         outlinePipeline = try make("Outline", "orb_outline_vertex", "outline_fragment", writesDepthColour: false)
         linePipeline = fetch
             ? try make("Interior lines", "orb_line_vertex", "line_fragment", writesDepthColour: false) : nil
-        pinOutlinePipeline = try make("Pin outlines", "pin_outline_vertex", "ink_fragment", writesDepthColour: false)
         spikePipeline = try make("Spikes", "spike_vertex", "spike_fragment", writesDepthColour: true)
         spikeOutlinePipeline = try make("Spike ink", "spike_outline_vertex", "ink_fragment", writesDepthColour: false)
 
@@ -231,17 +225,6 @@ public final class OrbRenderer {
         indexCount = indices.count
         fluid = OrbFluid(renderLevels: levels, motion: theme.motion)
 
-        let pin = OrbMesh.pin()
-        guard
-            let pinVertexBuffer = device.makeBuffer(
-                bytes: pin.vertices, length: pin.vertices.count * MemoryLayout<Float>.stride),
-            let pinIndexBuffer = device.makeBuffer(
-                bytes: pin.indices, length: pin.indices.count * MemoryLayout<UInt32>.stride)
-        else { throw OrbRendererError.resourceCreationFailed("pin buffers") }
-        self.pinVertexBuffer = pinVertexBuffer
-        self.pinIndexBuffer = pinIndexBuffer
-        pinIndexCount = pin.indices.count
-
         let spike = OrbMesh.spike()
         guard
             let spikeVertexBuffer = device.makeBuffer(
@@ -262,8 +245,8 @@ public final class OrbRenderer {
     ///   - wallTime: now, in seconds since the reference date: the clock the
     ///     fluid runs on, as marks' events are. Leave it out to use `time`
     ///     (offscreen renders, tests).
-    ///   - spinTime: the clock the rotation runs on, which the app holds still
-    ///     while a peek is open. Leave it out to spin with `time`.
+    ///   - spinTime: the clock the rotation runs on, which the app slows and
+    ///     holds while the orb is turned by hand. Leave it out to spin with `time`.
     public func encode(
         into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, time: Double, aspect: Float,
         wallTime: Double? = nil, spinTime: Double? = nil
@@ -279,8 +262,7 @@ public final class OrbRenderer {
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
             theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation)
-        // A body that wobbles on impact (Jelly) squashes before it spins:
-        // the pins ride along.
+        // A body that wobbles on impact (Jelly) squashes before it spins.
         let squash = fluid.bodySquash()
         uniforms.model = uniforms.model * simd_float4x4(columns: (
             SIMD4(squash.columns.0, 0), SIMD4(squash.columns.1, 0), SIMD4(squash.columns.2, 0), [0, 0, 0, 1]))
@@ -288,21 +270,25 @@ public final class OrbRenderer {
         // marks' clock, so it's on twos in Cel.
         anticipation.advance(to: wallTime ?? time, marks: drawnMarks)
         bristle.advance(to: wallTime ?? time, level: anticipation.level)
-        let spikes = Bristle.shaderData(bristle.spikes(
-            level: anticipation.level, time: wallTime ?? time, marks: drawnMarks,
-            towerWidth: OrbLook.towerWidth * theme.towerWidthScale, heights: heights))
+        let spikes = Bristle.shaderData(bristle.spikes(level: anticipation.level, time: wallTime ?? time))
         spikeCount = spikes.count / 2
         var jellyData = jellyShaderData(at: wallTime ?? time, model: uniforms.model)
-        let towerWidth = OrbLook.towerWidth * theme.towerWidthScale
-        var pins = OrbPins.instanceData(drawnMarks, heights: heights, at: wallTime ?? time, towerWidth: towerWidth)
-        pinHeads = OrbPins.heads(drawnMarks, heights: heights, at: wallTime ?? time, towerWidth: towerWidth)
         // Two entries per mark (see `Mark.shaderData`); under 4 KB at the cap.
+        // A clicked tower's wiggle adds to its tip like the waiting rattle.
+        wiggles.advance(to: wallTime ?? time)
         var markData = drawnMarks.flatMap {
             $0.shaderData(
                 height: heights[$0.sessionID] ?? 0, speed: fluid.towerSpeed($0.sessionID),
                 sway: $0.currentSway(at: wallTime ?? time, motion: theme.motion),
-                inertia: fluid.towerLag(at: $0.anchor), rattle: $0.rattle(at: wallTime ?? time))
+                inertia: fluid.towerLag(at: $0.anchor),
+                rattle: $0.rattle(at: wallTime ?? time) + wiggles.offset(for: $0.sessionID, at: wallTime ?? time))
         }
+        var tips: [String: SIMD3<Float>] = [:]
+        for (k, mark) in drawnMarks.enumerated() {
+            let tip = markData[2 * k + 1]
+            tips[mark.sessionID] = SIMD3(tip.x, tip.y, tip.z)
+        }
+        towerTips = tips
         if markData.isEmpty { markData = [.zero] }
         // A fresh buffer each frame: frames in flight still read theirs.
         let waves = fluid.renderHeights()
@@ -384,17 +370,6 @@ public final class OrbRenderer {
                 indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikeCount)
         }
 
-        // Pins: their own solid geometry, drawn into the same depth buffer so
-        // the ball hides the ones behind it. Never displaced by the surface.
-        if !pins.isEmpty {
-            encoder.setRenderPipelineState(pinPipeline)
-            encoder.setVertexBuffer(pinVertexBuffer, offset: 0, index: 0)
-            encoder.setVertexBytes(&pins, length: pins.count * MemoryLayout<SIMD4<Float>>.stride, index: 5)
-            encoder.drawIndexedPrimitives(
-                type: .triangle, indexCount: pinIndexCount, indexType: .uint32,
-                indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
-        }
-
         // Ink, for themes that have it: inverted hulls, the surfaces again
         // pushed out along their normals with the faces towards the viewer
         // culled. Drawn after the solids, so the depth test keeps only the rim
@@ -424,14 +399,12 @@ public final class OrbRenderer {
                 type: .triangle, indexCount: spikeIndexCount, indexType: .uint32,
                 indexBuffer: spikeIndexBuffer, indexBufferOffset: 0, instanceCount: spikeCount)
         }
-        if !pins.isEmpty {
-            encoder.setRenderPipelineState(pinOutlinePipeline)
-            encoder.setVertexBuffer(pinVertexBuffer, offset: 0, index: 0)
-            encoder.drawIndexedPrimitives(
-                type: .triangle, indexCount: pinIndexCount, indexType: .uint32,
-                indexBuffer: pinIndexBuffer, indexBufferOffset: 0, instanceCount: pins.count)
-        }
         encoder.endEncoding()
+    }
+
+    /// A click landed on `spot`'s tower: it wiggles from the next frame.
+    public func wiggle(_ spot: TowerSpot) {
+        wiggles.kick(spot)
     }
 
     /// Jelly's fragment buffer 3 for this frame, its chunks stepped to `time`
@@ -505,7 +478,7 @@ public final class OrbRenderer {
     /// The orb's orientation: object space to view space. The automatic
     /// spin and tilt at `spinTime`, then `rotation` (in view space: where the
     /// user has dragged and flung it, `OrbSpin.rotation`). Everything that
-    /// needs to know which way the orb faces (the shader, pins, hit-testing,
+    /// needs to know which way the orb faces (the shader, hit-testing,
     /// where a rock lands) goes through here.
     public static func modelMatrix(
         spinTime: Double, rotationSpeed: Float = OrbLook.rotationSpeed,
@@ -545,7 +518,6 @@ public final class OrbRenderer {
             projection: projection,
             tower: [OrbLook.towerWidth * theme.towerWidthScale, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
             marks: [Float(markCount), cos(min(reach, .pi)), 0, 0],
-            pin: SIMD4<Float>(OrbLook.pinColor, 0),
             material: [0, 0, theme.ambient, 0],
             color: SIMD4<Float>(theme.color, 1),
             lightDir: SIMD4<Float>(simd_normalize(OrbLook.lightDirection), 0),
@@ -581,7 +553,7 @@ extension OrbUniforms {
             u.cel = [Float(cel.bandCount), cel.specularCutoff, cel.specularTone, cel.outlineTone]
             u.celThresholds = OrbRenderer.padded(cel.bandThresholds, with: 2)
             u.celTones = OrbRenderer.padded(cel.bandTones, with: 1)
-            u.outline = [cel.outlineWidth, cel.pinOutlineWidth, cel.interiorLineWidth, u.outline.w]
+            u.outline = [cel.outlineWidth, 0, cel.interiorLineWidth, u.outline.w]
             u.lines = [cel.interiorLineThreshold, cel.interiorLineFade, cel.edgeSoftness, 0]
         case .jelly(let j):
             u.shading = [ShadingModel.jelly.rawValue, 0, 0, 0]

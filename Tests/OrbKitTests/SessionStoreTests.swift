@@ -154,7 +154,6 @@ struct SessionStoreTests {
         session = try #require(store.sessions["s1"])
         #expect(session.questionCount == 2)
         #expect(session.questionTimes == [Self.date(1), Self.date(30)])
-        #expect(session.lastQuestion == "Which colour?")
     }
 
     @Test func silentWorkTimesOut() {
@@ -305,7 +304,6 @@ struct SessionStoreTests {
         #expect(session.liveState == .working)
         #expect(session.waitingSince == nil)
         #expect(session.questionCount == 0)
-        #expect(session.lastQuestion == nil)
     }
 
     @Test func subagentWorkWakesAStillSession() {

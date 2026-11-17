@@ -3,8 +3,7 @@ import Metal
 import Testing
 @testable import OrbKit
 
-/// Every theme on the real render: its body is its one colour, and a waiting
-/// session's pin stays Anthropic red whatever the theme.
+/// Every theme on the real render: its body is its one colour.
 @Suite(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
 struct ThemeTests {
     typealias Pixel = OffscreenRenderTests.Pixel
@@ -13,29 +12,6 @@ struct ThemeTests {
         let ids = OrbTheme.all.map(\.id)
         #expect(Set(ids).count == ids.count)
         for theme in OrbTheme.all { #expect(OrbTheme.named(theme.id) == theme) }
-    }
-
-    @Test(arguments: OrbTheme.all)
-    func thePinStaysRedInEveryTheme(theme: OrbTheme) throws {
-        let time = 2.0
-        let anchor = OrbRenderer.objectDirection(
-            forView: [0, 0, 1], time: time, rotationSpeed: theme.motion.rotationSpeed)
-        let waiting = Mark(anchor: anchor, pull: 0.3, valley: 0.05, liveState: .waiting, phase: 0.5)
-        let (pixel, size) = try OffscreenRenderTests.render(size: 256, time: time, marks: [waiting], theme: theme)
-        let red = PinRenderTests.redPixels(pixel, size: size, near: (size / 2, size / 2), radius: 8)
-        #expect(red > 8, "\(theme.name): only \(red) pin-red pixels at the anchor")
-        // A red body (Jelly) passes that on its own: there, count only solid
-        // pixels of the pin's own hue, which the see-through crimson isn't.
-        let pinHue = OffscreenRenderTests.hue(OffscreenRenderTests.pixel(OrbLook.pinColor))
-        var solid = 0
-        for y in (size / 2 - 8)...(size / 2 + 8) {
-            for x in (size / 2 - 8)...(size / 2 + 8) {
-                let p = pixel(x, y)
-                if p.a == 255, PinRenderTests.isPinRed(p),
-                   OffscreenRenderTests.hueDistance(OffscreenRenderTests.hue(p), pinHue) <= 6 { solid += 1 }
-            }
-        }
-        #expect(solid > 8, "\(theme.name): only \(solid) solid pin-red pixels at the anchor")
     }
 
     @Test(arguments: OrbTheme.all, [0.0, 7.3])

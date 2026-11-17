@@ -56,9 +56,7 @@ public enum OrbLook {
 
     /// The jello's only colour, a classic cherry-gelatin crimson (#C8102E):
     /// the light one reference path through it lets through. It leans to the
-    /// blue side of red (hue 350°), away from the Anthropic-red pin (#C8402A,
-    /// which leans orange at 9°), so a pin standing on it still reads as a
-    /// different red.
+    /// blue side of red (hue 350°).
     public static let jellyColor = SIMD3<Float>(200, 16, 46) / 255
     /// Optical density: reference paths of absorption per core radius
     /// travelled. Straight through the middle (two radii) lets through
@@ -360,9 +358,6 @@ public enum OrbLook {
     /// Interior lines ease in over this much more depth gap past the
     /// threshold, so a line's short ends taper instead of leaving specks.
     public static let interiorLineFade: Float = 0.03
-    /// Thickness of the ink outline round a pin, as a fraction of the core
-    /// radius. Thinner than the orb's: the pin's stem is only 0.012 thick.
-    public static let pinOutlineWidth: Float = 0.007
     /// The ink's brightness, as a multiplier on `color`: a near-black orange,
     /// for the outline and the interior lines alike.
     public static let outlineTone: Float = 0.22
@@ -587,12 +582,6 @@ public enum OrbLook {
     /// The flare's power: the profile is (1 - r)^power, so above 1 the base
     /// meets the fluid tangentially and the tip ends in a sharp point.
     public static let bristlePower: Float = 2.2
-    /// Spikes cover the whole surface, towers and valleys included, except
-    /// the tip of a waiting tower, so its pin reads: none within this many
-    /// tower widths of its anchor, fading in over the next `bristleClearFade`
-    /// radians.
-    public static let bristlePinClear: Float = 0.3
-    public static let bristleClearFade: Float = 0.06
     /// How much of the sites stand at level 1 (the rest join as the level
     /// grows, all of them at `anticipationMaxLevel`).
     public static let bristleCoverage: Float = 0.85
@@ -642,30 +631,13 @@ public enum OrbLook {
     public static let towerLagDamping: Float = 0.35
     public static let towerLagMax: Float = 0.08
 
-    // MARK: Pins
-
-    // PROVISIONAL: "How do sessions shape the terrain?"
-
-    /// The pin's colour, Anthropic red (#C8402A, non-linear RGB, 0...1). The
-    /// only colour on the orb that isn't orange.
-    public static let pinColor = SIMD3<Float>(200, 64, 42) / 255
-    /// Length of a pin's stem above its tower's tip, as a fraction of the core radius.
-    public static let pinStemLength: Float = 0.34
-    /// Radius of a pin's stem, as a fraction of the core radius.
-    public static let pinStemRadius: Float = 0.012
-    /// Radius of a pin's ball head, as a fraction of the core radius.
-    public static let pinHeadRadius: Float = 0.055
-    /// Smallest clickable radius round a pin's head, in points, so a small orb's
-    /// pins stay easy to hit.
-    public static let pinHitRadius: Double = 9
-
     // MARK: Rendering budget
 
     /// Icosphere subdivision level. 6 gives about 41k vertices, enough for
     /// tower tips to read as points.
     public static let meshSubdivisions = 6
     /// Cel: poses per second. Every animated value (spin, waves, towers,
-    /// pins, raindrops, click ripples) holds each pose for 1/12 s:
+    /// raindrops, click ripples) holds each pose for 1/12 s:
     /// "on twos" at 24 fps, for a crisp, hand-animated snap.
     public static let animationStepRate: Double = 12
     /// Cel: frame rate the view ticks at, two frames per pose. Frames that
@@ -675,6 +647,44 @@ public enum OrbLook {
     /// Frame rate of the always-on, continuous animation (Ferrofluid). Low on
     /// purpose: the orb runs all day on laptops.
     public static let framesPerSecond = 30
+
+    // MARK: Clicked towers
+
+    /// Smallest clickable reach round a tower's axis, in points, so a small
+    /// orb's thin towers (and Sea Urchin's spines) stay easy to hit.
+    public static let towerHitRadius: Double = 8
+    /// A click on a tower swings its tip sideways (on screen) by up to about
+    /// this many radians, on a spring that rings down...
+    public static let towerWiggle: Float = 0.14
+    /// ...at this natural frequency (radians per second; about 2.5 Hz)...
+    public static let towerWiggleFrequency: Double = 16
+    /// ...and damping ratio: a few springy swings, settled in about 2.4 s.
+    public static let towerWiggleDamping: Double = 0.12
+
+    // MARK: Waiting stretch
+
+    /// While its session waits, a tower stretches up to this many times the
+    /// height it would otherwise have: its magnet pulls that much harder.
+    public static let waitingStretch: Float = 1.6
+    /// How fast it stretches once the wait starts, and settles back once
+    /// it ends: time constants of the ease, in seconds.
+    public static let waitingStretchEaseIn: Double = 0.35
+    public static let waitingStretchEaseOut: Double = 0.6
+    /// How far past its stretched pull a waiting tower may bounce, as a
+    /// fraction of it; softly limited like `towerOvershootLimit`, and less,
+    /// so the tallest tower still fits the view.
+    public static let waitingOvershootLimit: Float = 0.2
+
+    /// The soft cap on a tower's drawn height at `stretch` (1 unstretched,
+    /// `waitingStretch` fully): `towerOvershootLimit` past the strongest pull
+    /// unstretched, `waitingOvershootLimit` past the stretched one fully
+    /// stretched, eased between, so a wait ending never jumps the cap.
+    public static func towerHeightLimit(stretch: Float = 1) -> Float {
+        let normal = towerMaxHeight * (1 + towerOvershootLimit)
+        let tall = towerMaxHeight * waitingStretch * (1 + waitingOvershootLimit)
+        let share = min(max((stretch - 1) / (waitingStretch - 1), 0), 1)
+        return normal + (max(tall, normal) - normal) * share
+    }
 }
 
 /// Where the orb sits inside its square view. Shared by the projection and the
@@ -687,15 +697,17 @@ public enum OrbGeometry {
     public static let hitMargin: Float = 0.04
 
     /// The farthest anything drawn can get from the centre, in object units
-    /// (the core sphere has radius 1): the tallest tower at its softly
-    /// limited overshoot on a valley's mound, topped by a wave or by a pin; plus the widest ink outline of any theme, so the
-    /// orb keeps its size (and the hit-test its disc) when the theme changes.
+    /// (the core sphere has radius 1): the tallest tower (fully stretched by
+    /// a wait, at its softly limited overshoot) on a valley's mound, topped
+    /// by a wave and the tallest spike of any theme; plus the widest ink
+    /// outline of any theme, so the orb keeps its size (and the hit-test its
+    /// disc) when the theme changes.
     public static var maxRadius: Float {
-        let tower = OrbLook.towerMaxHeight * (1 + OrbLook.towerOvershootLimit) + OrbLook.valleyMaxHeight
-        let surface = OrbLook.waveMaxHeight
-        let pin = OrbLook.pinStemLength + OrbLook.pinHeadRadius
+        let tower = OrbLook.towerHeightLimit(stretch: OrbLook.waitingStretch) + OrbLook.valleyMaxHeight
+        let spike = (OrbTheme.all.map(\.bristle.height).max() ?? 0) * OrbLook.anticipationMaxLevel
+        let surface = OrbLook.waveMaxHeight + spike
         let outline = OrbTheme.all.map(\.outlineWidth).max() ?? 0
-        return 1 + tower + max(surface, pin) + outline
+        return 1 + tower + surface + outline
     }
 
     /// Normalized-device units per object unit.

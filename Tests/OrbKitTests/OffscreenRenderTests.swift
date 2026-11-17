@@ -272,7 +272,7 @@ struct OffscreenRenderTests {
     @Test func celPosesHoldForAWholeStep() throws {
         // On twos: two moments inside one step render the very same pose,
         // and the next step renders a different one. A waiting session's
-        // bobbing tower and pin are on, so the fluid's clock is stepped too.
+        // rattling tower is on, so the fluid's clock is stepped too.
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
         let step = 1 / (try #require(OrbTheme.cel.stepRate))
@@ -281,7 +281,7 @@ struct OffscreenRenderTests {
         renderer.marks = [Self.waitingMark(at: wall)]
         func frame(_ elapsed: Double) throws -> [UInt8] {
             wall += 0.03  // the wall clock moves on every frame; only a new step reads it
-            clock.tick(elapsed: elapsed, wall: { wall }, spinPaused: false)
+            clock.tick(elapsed: elapsed, wall: { wall })
             return try Self.bytes(renderer: renderer, clock: clock)
         }
         let first = try frame(5 * step + 0.1 * step)

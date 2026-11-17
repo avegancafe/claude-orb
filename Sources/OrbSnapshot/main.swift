@@ -8,7 +8,7 @@
 // 720). With a frame count, it also times that many frames and prints the
 // average, to check a look change against the all-day budget. With
 // `--demo-marks`, four made-up sessions mark the side facing the viewer:
-// waiting (with its red pin), working, done, and done four days ago
+// waiting (stretched tall and rattling), working, done, and done four days ago
 // (eroded). `--demo-anticipation` plays the 1.5 s before the frame first, so
 // the fluid's bristling for the waiting session is in full swing;
 // `--demo-calm` makes that session working instead, so nobody waits and
@@ -79,7 +79,7 @@ guard args.count >= 2 else {
 }
 let outPath = args[1]
 var clock = OrbClock(stepRate: theme.stepRate)
-clock.tick(elapsed: args.count > 2 ? Double(args[2]) ?? 0 : 0, wall: { 0 }, spinPaused: false)
+clock.tick(elapsed: args.count > 2 ? Double(args[2]) ?? 0 : 0, wall: { 0 })
 let time = clock.time
 let side = args.count > 3 ? Int(args[3]) ?? 720 : 720
 

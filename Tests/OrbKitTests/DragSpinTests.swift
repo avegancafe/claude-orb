@@ -28,7 +28,7 @@ struct DragSpinTests {
         spin.move(to: [0.4, 0.1], time: 0.1)
         spin.end(time: 1)
         for k in 1...300 { spin.advance(to: 1 + Double(k) / 60) }
-        let grabbed = try #require(OrbPins.surfaceDirection(
+        let grabbed = try #require(OrbGeometry.surfaceDirection(
             at: press, spinTime: spinTime, viewSize: Self.view, rotation: spin.rotation))
 
         spin.begin(at: Self.orbPoint(press), time: 10)
@@ -93,14 +93,14 @@ struct DragSpinTests {
         for k in 0...300 {
             let t = 0.1 + Double(k) / 60
             spin.advance(to: t)
-            clock.tick(elapsed: t, wall: { t }, spinPaused: false, spinRate: spin.spinRate)
+            clock.tick(elapsed: t, wall: { t }, spinRate: spin.spinRate)
             if let previous { #expect(clock.spinTime - previous <= 1.0 / 60 + 1e-9 && clock.spinTime >= previous) }
             previous = clock.spinTime
         }
         // Held at first, at full speed by the end.
         var held = OrbClock()
-        held.tick(elapsed: 0, wall: { 0 }, spinPaused: false, spinRate: 0)
-        held.tick(elapsed: 1, wall: { 1 }, spinPaused: false, spinRate: 0)
+        held.tick(elapsed: 0, wall: { 0 }, spinRate: 0)
+        held.tick(elapsed: 1, wall: { 1 }, spinRate: 0)
         #expect(held.spinTime == 0)
     }
 
@@ -108,7 +108,7 @@ struct DragSpinTests {
 
     @Test func aPlainDragTurnsTheOrb() {
         var g = OrbGesture()
-        g.down(at: .zero, onPin: false, onBall: true)
+        g.down(at: .zero, tower: nil, onBall: true)
         #expect(g.moved(to: CGPoint(x: 1, y: 1), command: false) == nil, "under the threshold, still a click")
         #expect(g.moved(to: CGPoint(x: 10, y: 0), command: false) == .turn)
         #expect(g.moved(to: CGPoint(x: 20, y: 0), command: true) == nil, "decided once")
@@ -118,22 +118,29 @@ struct DragSpinTests {
 
     @Test func aCommandDragMovesTheWindow() {
         var g = OrbGesture()
-        g.down(at: .zero, onPin: false, onBall: true)
+        g.down(at: .zero, tower: nil, onBall: true)
         #expect(g.moved(to: CGPoint(x: 0, y: 10), command: true) == .moveWindow)
         #expect(g.up() == .movedWindow)
     }
 
-    @Test func aClickDropsARockAndAPinClickPeeks() {
+    @Test func aClickDropsARockAndATowerClickWiggles() {
         var g = OrbGesture()
-        g.down(at: .zero, onPin: false, onBall: true)
+        g.down(at: .zero, tower: nil, onBall: true)
         _ = g.moved(to: CGPoint(x: 1, y: 0), command: false)
         #expect(g.up() == .rock)
-        g.down(at: .zero, onPin: true, onBall: true)
-        #expect(g.up() == .peek)
-        // A drag that starts on a pin turns the orb; no peek.
-        g.down(at: .zero, onPin: true, onBall: true)
+        let spot = TowerSpot(sessionID: "s", sideways: [1, 0, 0])
+        g.down(at: .zero, tower: spot, onBall: true)
+        #expect(g.up() == .wiggle(spot))
+        // A tower standing out past the ball's disc still wiggles.
+        g.down(at: .zero, tower: spot, onBall: false)
+        #expect(g.up() == .wiggle(spot))
+        // A drag that starts on a tower turns the orb; no wiggle.
+        g.down(at: .zero, tower: spot, onBall: true)
         _ = g.moved(to: CGPoint(x: 9, y: 0), command: false)
         #expect(g.up() == .turned)
+        // Off the ball and off every tower: nothing.
+        g.down(at: .zero, tower: nil, onBall: false)
+        #expect(g.up() == .none)
         #expect(g.up() == .none)
     }
 

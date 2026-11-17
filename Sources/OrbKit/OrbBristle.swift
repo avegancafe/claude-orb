@@ -279,30 +279,9 @@ public struct Bristle: Sendable {
         return 0.6 * quick + 0.4 * slow
     }
 
-    /// How much a direction stands clear of the pins: 0 at the tip of a
-    /// waiting tower, where its pin stands, easing up to 1 just past it, and 1
-    /// everywhere else, towers and valleys included. `heights` is kept for
-    /// callers that pass the towers as drawn; only waiting marks matter here.
-    public static func clearance(
-        _ direction: SIMD3<Float>, marks: [Mark], towerWidth: Float, heights: [String: Float] = [:]
-    ) -> Float {
-        var clear: Float = 1
-        let inner = towerWidth * OrbLook.bristlePinClear
-        for mark in marks where mark.liveState == .waiting && !mark.ended {
-            let angle = acos(max(-1, min(1, simd_dot(direction, mark.anchor))))
-            guard angle < inner + OrbLook.bristleClearFade else { continue }
-            let x = max(0, min(1, (angle - inner) / OrbLook.bristleClearFade))
-            clear = min(clear, x * x * (3 - 2 * x))
-            if clear == 0 { break }
-        }
-        return clear
-    }
-
     /// Each standing spike at `level` and `time`, where the swarm has them
     /// now. Empty at level 0.
-    public func spikes(
-        level: Float, time: Double, marks: [Mark], towerWidth: Float, heights: [String: Float] = [:]
-    ) -> [Spike] {
+    public func spikes(level: Float, time: Double) -> [Spike] {
         guard level > 0 else { return [] }
         let coverage = Self.coverage(level: level)
         let fade: Float = 0.12
@@ -312,16 +291,14 @@ public struct Bristle: Sendable {
             let join = min(1, (coverage - site.rank * (1 - fade)) / fade)
             guard join > 0 else { continue }
             let p = positions[i]
-            let clear = Self.clearance(p, marks: marks, towerWidth: towerWidth, heights: heights)
-            guard clear > 0 else { continue }
             let jump: Float = 1 - style.twitch + style.twitch * twitch(site, at: time)
             let shade: Float = field(p, at: time)
             let reach: Float = style.height * site.size * level
-            let height: Float = reach * join * clear * jump * shade
+            let height: Float = reach * join * jump * shade
             guard height > 1e-4 else { continue }
             out.append(Spike(
                 direction: p, vertex: nearestVertex(p), height: height,
-                radius: style.radius * site.size * (0.7 + 0.3 * clear)))
+                radius: style.radius * site.size))
         }
         return out
     }

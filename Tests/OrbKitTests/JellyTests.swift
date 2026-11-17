@@ -322,11 +322,9 @@ struct JellyRenderTests {
         #expect(!OrbTheme.jelly.hasInk, "clear, bright edges: no ink round the jello")
     }
 
-    @Test func itsRedIsNotThePins() {
-        // Cherry crimson leans blue of red; the pin leans orange.
+    @Test func itsRedIsCherryCrimson() {
+        // Cherry crimson leans blue of red.
         let body = OffscreenRenderTests.hue(OffscreenRenderTests.pixel(OrbTheme.jelly.color))
-        let pin = OffscreenRenderTests.hue(OffscreenRenderTests.pixel(OrbLook.pinColor))
-        #expect(OffscreenRenderTests.hueDistance(body, pin) >= 15, "body \(body)°, pin \(pin)°")
         #expect(body > 330 && body < 360)
     }
 }

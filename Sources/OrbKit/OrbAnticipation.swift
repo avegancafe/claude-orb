@@ -8,7 +8,7 @@ import simd
 /// how long they've waited, pops up within about a third of a second and
 /// sinks back, a little slower, once nobody is waiting.
 ///
-/// It never moves the body: the orb doesn't shake, and towers, pins and
+/// It never moves the body: the orb doesn't shake, and towers and
 /// valleys stay where they are.
 public struct Anticipation: Equatable, Sendable {
     /// How strong the bristling is now, 0 (still) to `OrbLook.anticipationMaxLevel`.

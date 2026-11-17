@@ -52,7 +52,6 @@ public struct SessionRecord: Codable, Equatable, Sendable {
     public var questionCount: Int
     public var questionTimes: [Date]
     public var workSeconds: Double
-    public var lastQuestion: String?
     public var parentPID: Int32
 
     public init(_ session: OrbSession) {
@@ -67,7 +66,6 @@ public struct SessionRecord: Codable, Equatable, Sendable {
         questionCount = session.questionCount
         questionTimes = session.questionTimes
         workSeconds = session.workSeconds
-        lastQuestion = session.lastQuestion
         parentPID = session.parentPID
     }
 
@@ -92,7 +90,6 @@ public struct SessionRecord: Codable, Equatable, Sendable {
         session.questionCount = max(0, questionCount)
         session.questionTimes = questionTimes
         session.workSeconds = max(0, workSeconds)
-        session.lastQuestion = lastQuestion
         session.liveState = .done
         session.waitingSince = nil
         return session

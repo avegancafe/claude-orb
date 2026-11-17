@@ -17,9 +17,8 @@ struct AnticipationTests {
 
     static func bristle(_ theme: OrbTheme) -> Bristle { Bristle(style: theme.bristle, positions: positions) }
 
-    static func spikes(_ theme: OrbTheme, level: Float, at time: Double, marks: [Mark] = []) -> [Bristle.Spike] {
-        bristle(theme).spikes(
-            level: level, time: time, marks: marks, towerWidth: OrbLook.towerWidth * theme.towerWidthScale)
+    static func spikes(_ theme: OrbTheme, level: Float, at time: Double) -> [Bristle.Spike] {
+        bristle(theme).spikes(level: level, time: time)
     }
 
     // MARK: The level
@@ -33,7 +32,7 @@ struct AnticipationTests {
             let t = Double(k) / 60
             a.advance(to: t, marks: marks)
             #expect(a.level == 0)
-            #expect(bristle.spikes(level: a.level, time: t, marks: marks, towerWidth: OrbLook.towerWidth).isEmpty)
+            #expect(bristle.spikes(level: a.level, time: t).isEmpty)
         }
     }
 
@@ -63,7 +62,7 @@ struct AnticipationTests {
         var a = Anticipation()
         let bristle = Self.bristle(.ferrofluid)
         func total(_ level: Float, _ t: Double) -> Float {
-            bristle.spikes(level: level, time: t, marks: [], towerWidth: OrbLook.towerWidth).reduce(0) { $0 + $1.height }
+            bristle.spikes(level: level, time: t).reduce(0) { $0 + $1.height }
         }
         var firstWaitingFrame: Float?
         var atAThird: Float = 0
@@ -114,21 +113,18 @@ struct AnticipationTests {
     }
 
     @Test(arguments: OrbTheme.all)
-    func spikesCoverTowersAndValleysButLeaveThePinClear(theme: OrbTheme) {
+    func spikesCoverTheWholeSurfaceWaitingTowersIncluded(theme: OrbTheme) {
         let anchors: [SIMD3<Float>] = [[0, 0, 1], simd_normalize([1, 1, 0]), [0, -1, 0]]
-        let marks = [Self.mark(.waiting, id: "w", anchor: anchors[0]), Self.mark(.working, id: "k", anchor: anchors[1]),
-                     Self.mark(.done, id: "d", anchor: anchors[2])]
         let bristle = Self.bristle(theme)
         let width = OrbLook.towerWidth * theme.towerWidthScale
-        let spikes = bristle.spikes(level: OrbLook.anticipationMaxLevel, time: 2, marks: marks, towerWidth: width)
+        let spikes = bristle.spikes(level: OrbLook.anticipationMaxLevel, time: 2)
         #expect(spikes.count > 300)
         func near(_ a: SIMD3<Float>, within reach: Float) -> Int {
             spikes.filter { acos(min(1, simd_dot($0.direction, a))) < reach }.count
         }
-        // The waiting tower's tip, where its pin stands, stays clear...
-        #expect(near(anchors[0], within: width * OrbLook.bristlePinClear) == 0, "\(theme.name): a spike on the pin")
-        // ...but its flanks, the working tower and the done valley bristle.
-        #expect(near(anchors[0], within: width * 1.35) > 0, "\(theme.name): the waiting tower's flanks are bare")
+        // Nothing is kept clear any more: a waiting tower's tip bristles like
+        // its flanks, a working tower and a done valley.
+        #expect(near(anchors[0], within: width * 0.6) > 0, "\(theme.name): the waiting tower's tip is bare")
         #expect(near(anchors[1], within: width * 0.6) > 0, "\(theme.name): the working tower is bare")
         #expect(near(anchors[2], within: 0.3) > 0, "\(theme.name): the valley is bare")
     }
@@ -226,10 +222,10 @@ struct AnticipationTests {
     @Test func aHeldPoseHoldsItsSpikes() {
         // On twos (Cel), the same clock time draws the same spikes.
         let bristle = Self.bristle(.cel)
-        let a = bristle.spikes(level: 1.2, time: 2, marks: [], towerWidth: OrbLook.towerWidth)
-        let b = bristle.spikes(level: 1.2, time: 2, marks: [], towerWidth: OrbLook.towerWidth)
+        let a = bristle.spikes(level: 1.2, time: 2)
+        let b = bristle.spikes(level: 1.2, time: 2)
         #expect(a == b)
-        #expect(a != bristle.spikes(level: 1.2, time: 2 + 1.0 / 12, marks: [], towerWidth: OrbLook.towerWidth))
+        #expect(a != bristle.spikes(level: 1.2, time: 2 + 1.0 / 12))
     }
 
     @Test func eachThemeBristlesItsOwnWay() {
