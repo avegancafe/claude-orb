@@ -52,7 +52,7 @@ public enum OrbLook {
     /// A thin white outline round the silhouette (body and towers), so the
     /// black shape reads cleanly against a dark desktop as it turns. Its
     /// width in points, whatever the orb's size, and its brightness.
-    public static let ferrofluidOutlinePoints: Float = 2
+    public static let ferrofluidOutlinePoints: Float = 1
     public static let ferrofluidOutlineLevel: Float = 1
     /// The widest the outline may get, in core radii (it's set in points,
     /// so it's widest on the smallest orb); room is kept for it in the view.
