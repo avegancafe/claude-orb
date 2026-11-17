@@ -118,7 +118,7 @@ struct ClickRippleTests {
 
     @Test func aClickDropsItsRockOnRelease() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressed(at: Self.point, onTower: false)
         #expect(ripple.released() == ClickRipple.Impulse(direction: Self.point, share: OrbLook.clickMouseShare))
         #expect(ripple.released() == nil)
     }
@@ -127,35 +127,35 @@ struct ClickRippleTests {
         // A press held a whole second drops nothing until it's let go:
         // until then it could still become a drag.
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressed(at: Self.point, onTower: false)
         ripple.pressureChanged(0.4, stage: 1)
         #expect(ripple.released()?.share == ClickRipple.share(pressure: 0.4, stage: 1))
     }
 
     @Test func aDragNeverDropsARock() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressed(at: Self.point, onTower: false)
         ripple.pressureChanged(0.7, stage: 1)
         ripple.dragged()
         ripple.pressureChanged(1, stage: 2)
         #expect(ripple.released() == nil)
     }
 
-    @Test func aPinClickNeverRipples() {
+    @Test func aTowerClickNeverRipples() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: true)
+        ripple.pressed(at: Self.point, onTower: true)
         #expect(ripple.released() == nil)
     }
 
     @Test func aClickOffTheBallNeverRipples() {
         var ripple = ClickRipple()
-        ripple.pressed(at: nil, onPin: false)
+        ripple.pressed(at: nil, onTower: false)
         #expect(ripple.released() == nil)
     }
 
     @Test func theRockIsAsBigAsTheFirmestThePressGot() {
         var ripple = ClickRipple()
-        ripple.pressed(at: Self.point, onPin: false)
+        ripple.pressed(at: Self.point, onTower: false)
         ripple.pressureChanged(0.8, stage: 1)
         ripple.pressureChanged(0.8, stage: 2)
         // Force Touch eases the pressure off on the way up: that doesn't count.

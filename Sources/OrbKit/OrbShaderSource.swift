@@ -14,7 +14,6 @@ struct Uniforms {
     float4x4 projection;  // orthographic, fits the orb to the view
     float4 tower;         // x body angular width, y tip narrowness, z tip share, w valley width
     float4 marks;         // x mark count, y cos of a mark's reach
-    float4 pin;           // rgb pin colour
     float4 material;      // z ambient
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
@@ -22,7 +21,7 @@ struct Uniforms {
     float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
     float4 celThresholds; // where bands 1, 2, 3 begin
     float4 celTones;      // bands 0...3, as multipliers on the colour
-    float4 outline;       // x outer ink width, y pin ink width, z interior line width, w object units per NDC depth
+    float4 outline;       // x outer ink width, y unused, z interior line width, w object units per NDC depth
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
     // The stylized models' own block. style: x time (wall-clock seconds,
@@ -68,8 +67,7 @@ struct Uniforms {
 // ("spikeShape") the theme's profile: x the flare's power, y roundness
 // (0 pointed, 1 a dome), z the ink width round each spike.
 //
-// Buffer 5 ("pins") holds one entry per pin:
-// anchor (xyz) and the stem's base along it (w). Buffer 6 ("surface") holds
+// Buffer 6 ("surface") holds
 // the displaced surface, worked out once a frame by `orb_radius` and
 // `orb_normals`.
 //
@@ -569,19 +567,6 @@ static float3 inkColour(constant Uniforms &U) {
     return saturate(U.color.rgb * U.cel.w);
 }
 
-// The pin keeps its own red in every theme. Cel cuts it into the same bands
-// as the orb; smooth shading gives it a small, glossier highlight than the orb's.
-static float3 pinShade(VertexOut in, constant Uniforms &U) {
-    float3 n = normalize(in.normal);
-    if (int(U.shading.x) == 1) { return celShade(n, U.pin.rgb, U); }
-    float3 l = normalize(U.lightDir.xyz);
-    float3 h = normalize(l + float3(0.0, 0.0, 1.0));
-    float wrap = saturate((dot(n, l) + 0.3) / 1.3);
-    float3 diffuse = U.pin.rgb * (0.45 + 0.55 * wrap);
-    float spec = pow(saturate(dot(n, h)), 24.0) * 0.25;
-    return saturate(diffuse + spec);
-}
-
 // Spikes are the body's own fluid, shaded as it is; but Sea urchin prints
 // them as solid ink strokes: each is too fine for a halftone dot of its own,
 // which would flicker between ink and paper as it twitched.
@@ -601,10 +586,6 @@ fragment SolidOut orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [
                                constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
     // Premultiplied alpha: opaque, but for Jelly.
     return { shade(in, U.color.rgb, U, bubbles, jelly), in.position.z };
-}
-
-fragment SolidOut pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
-    return { float4(pinShade(in, U), 1.0), in.position.z };
 }
 
 fragment SolidOut spike_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
@@ -640,10 +621,6 @@ fragment float4 orb_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[b
     return shade(in, U.color.rgb, U, bubbles, jelly);
 }
 
-fragment float4 pin_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
-    return float4(pinShade(in, U), 1.0);
-}
-
 fragment float4 spike_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]],
                                constant float4 *bubbles [[buffer(2)]], constant float4 *jelly [[buffer(3)]]) {
     return spikeShade(in, U, bubbles, jelly);
@@ -654,45 +631,9 @@ fragment float4 outline_fragment(VertexOut in [[stage_in]], constant Uniforms &U
 }
 #endif
 
-// Ink round the pins: always drawn, they're small and stand clear.
+// Ink round the spikes: always drawn, they're small and stand clear.
 fragment float4 ink_fragment(VertexOut in [[stage_in]], constant Uniforms &U [[buffer(1)]]) {
     return float4(inkColour(U), 1.0);
-}
-
-// Pins: solid, never moved by the waves. Each instance stands on its anchor
-// at its tower's tip and rides only the orb's spin.
-struct PinVertex {
-    packed_float3 position;  // stem along +y from the pin's foot
-    packed_float3 normal;
-};
-
-static VertexOut pinVertex(uint vid, uint iid, const device PinVertex *vertices, constant Uniforms &U,
-                           constant float4 *pins, float extrude) {
-    float4 pin = pins[iid];
-    float3 up = normalize(pin.xyz);
-    float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
-    float3 t1 = normalize(cross(up, helper));
-    float3 t2 = cross(up, t1);
-    float3 local = float3(vertices[vid].position);
-    float3 localNormal = float3(vertices[vid].normal);
-    float3 p = up * (pin.w + local.y) + t1 * local.x + t2 * local.z;
-    float3 n = t1 * localNormal.x + up * localNormal.y + t2 * localNormal.z;
-
-    VertexOut out;
-    float4 world = U.model * float4(p + extrude * n, 1.0);
-    out.position = U.projection * world;
-    out.normal = (U.model * float4(n, 0.0)).xyz;
-    out.object = p;
-    out.world = world.xyz;
-    return out;
-}
-
-vertex VertexOut pin_vertex(uint vid [[vertex_id]],
-                            uint iid [[instance_id]],
-                            const device PinVertex *vertices [[buffer(0)]],
-                            constant Uniforms &U [[buffer(1)]],
-                            constant float4 *pins [[buffer(5)]]) {
-    return pinVertex(vid, iid, vertices, U, pins, 0.0);
 }
 
 // Bristling spikes: each stands on the displaced surface, along its normal,
@@ -769,13 +710,5 @@ vertex VertexOut spike_outline_vertex(uint vid [[vertex_id]],
                                       const device SurfaceVertex *surface [[buffer(6)]],
                                       constant float4 &shape [[buffer(7)]]) {
     return spikeVertex(vid, iid, vertices, U, spikes, surface, shape, shape.z);
-}
-
-vertex VertexOut pin_outline_vertex(uint vid [[vertex_id]],
-                                    uint iid [[instance_id]],
-                                    const device PinVertex *vertices [[buffer(0)]],
-                                    constant Uniforms &U [[buffer(1)]],
-                                    constant float4 *pins [[buffer(5)]]) {
-    return pinVertex(vid, iid, vertices, U, pins, U.outline.y);
 }
 """#

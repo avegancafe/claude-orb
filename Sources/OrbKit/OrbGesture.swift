@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// What a press on the orb turns into. Plain drag turns the orb, cmd-drag
-/// moves the window, and a press that doesn't move is a click: on a pin it
-/// opens the peek, on the bare ball it drops a rock.
+/// moves the window, and a press that doesn't move is a click: on a tower it
+/// makes the tower wiggle, on the bare ball it drops a rock.
 ///
 /// Which drag it is gets decided when the pointer first moves past
 /// `threshold`, from whether cmd is held then, so pressing cmd a moment
@@ -18,8 +18,8 @@ public struct OrbGesture: Equatable, Sendable {
 
     /// What a press came to when the button went up.
     public enum Outcome: Equatable, Sendable {
-        /// A click on a pin: open its peek.
-        case peek
+        /// A click on a tower: wiggle it (`TowerWiggles`).
+        case wiggle(TowerSpot)
         /// A click on the bare ball: drop a rock (`ClickRipple`).
         case rock
         /// A drag that turned the orb.
@@ -35,7 +35,9 @@ public struct OrbGesture: Equatable, Sendable {
 
     struct Press: Equatable, Sendable {
         var start: CGPoint
-        var onPin: Bool
+        /// The tower pressed, hit-tested once at the press, so a tower
+        /// that rattles away before release still wiggles.
+        var tower: TowerSpot?
         var onBall: Bool
         var drag: Drag?
     }
@@ -46,9 +48,9 @@ public struct OrbGesture: Equatable, Sendable {
     /// The drag under way, if the press has become one.
     public var drag: Drag? { press?.drag }
 
-    /// The button went down at `point` (screen points).
-    public mutating func down(at point: CGPoint, onPin: Bool, onBall: Bool) {
-        press = Press(start: point, onPin: onPin, onBall: onBall)
+    /// The button went down at `point` (screen points), on `tower` if any.
+    public mutating func down(at point: CGPoint, tower: TowerSpot?, onBall: Bool) {
+        press = Press(start: point, tower: tower, onBall: onBall)
     }
 
     /// The pointer moved to `point` with cmd held or not. Returns the drag
@@ -70,7 +72,9 @@ public struct OrbGesture: Equatable, Sendable {
         switch current.drag {
         case .turn: return .turned
         case .moveWindow: return .movedWindow
-        case nil: return current.onPin ? .peek : current.onBall ? .rock : .none
+        case nil:
+            if let tower = current.tower { return .wiggle(tower) }
+            return current.onBall ? .rock : .none
         }
     }
 }

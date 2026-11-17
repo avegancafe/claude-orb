@@ -72,6 +72,9 @@ public final class OrbFluid {
         var speed: Float
         /// The latest question already yanked for.
         var lastYank: Double
+        /// How much its magnet's pull is stretched: easing to
+        /// `waitingStretch` while its session waits, back to 1 after.
+        var stretch: Float = 1
         /// The wave-grid points round its foot, and how much each is pushed.
         var foot: [(index: Int32, weight: Float)]
     }
@@ -145,7 +148,7 @@ public final class OrbFluid {
         lagSpeed = .zero
         impacts = []
         for mark in marks {
-            towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time))
+            towers[mark.sessionID] = makeTower(mark, at: time, height: mark.target(at: time) * Self.stretch(of: mark))
         }
         self.time = time
     }
@@ -197,7 +200,20 @@ public final class OrbFluid {
             let x = (acos(min(c, 1)) - ringRadius) / OrbLook.footRingWidth
             foot.append((Int32(i), exp(-x * x)))
         }
-        return Tower(mark: mark, height: height, speed: 0, lastYank: lastYank, foot: foot)
+        return Tower(mark: mark, height: height, speed: 0, lastYank: lastYank, stretch: Self.stretch(of: mark), foot: foot)
+    }
+
+    /// The stretch a tower eases towards: `waitingStretch` while its session
+    /// waits (with its magnet on), 1 otherwise.
+    static func stretch(of mark: Mark) -> Float {
+        mark.liveState == .waiting && mark.hasMagnet ? OrbLook.waitingStretch : 1
+    }
+
+    /// `stretch` one step of `dt` closer to `goal`: up over
+    /// `waitingStretchEaseIn`, back down over `waitingStretchEaseOut`.
+    static func eased(_ stretch: Float, towards goal: Float, dt: Float) -> Float {
+        let tau = Float(goal > stretch ? OrbLook.waitingStretchEaseIn : OrbLook.waitingStretchEaseOut)
+        return stretch + (goal - stretch) * (1 - exp(-dt / tau))
     }
 
     /// The spring frequency of a tower, fixed per session around the theme's.
@@ -220,7 +236,8 @@ public final class OrbFluid {
                 }
                 tower.lastYank = question
             }
-            let target = mark.target(at: t)
+            tower.stretch = Self.eased(tower.stretch, towards: Self.stretch(of: mark), dt: dt)
+            let target = mark.target(at: t) * tower.stretch
             let accel = omega * omega * (target - tower.height) - 2 * motion.magnetDamping * omega * tower.speed
             tower.speed += dt * accel
             tower.height += dt * tower.speed
@@ -471,19 +488,20 @@ public final class OrbFluid {
     /// stays in view and a snap-back dips only a little below the surface.
     public func towerHeight(_ sessionID: String) -> Float {
         guard let tower = towers[sessionID] else { return 0 }
-        return Self.limited(tower.height)
+        return Self.limited(tower.height, stretch: tower.stretch)
     }
 
     /// A tower's upward speed, in core radii per second.
     public func towerSpeed(_ sessionID: String) -> Float { towers[sessionID]?.speed ?? 0 }
 
     /// Unchanged up to three quarters of each limit, then easing into it.
-    static func limited(_ height: Float) -> Float {
+    /// The top limit grows with the tower's `stretch`.
+    static func limited(_ height: Float, stretch: Float = 1) -> Float {
         func soft(_ x: Float, _ limit: Float) -> Float {
             let knee = 0.75 * limit
             return x <= knee ? x : knee + (limit - knee) * tanh((x - knee) / (limit - knee))
         }
-        let top = OrbLook.towerMaxHeight * (1 + OrbLook.towerOvershootLimit)
+        let top = OrbLook.towerHeightLimit(stretch: stretch)
         return height >= 0 ? soft(height, top) : -soft(-height, OrbLook.towerDipLimit)
     }
 

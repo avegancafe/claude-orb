@@ -4,14 +4,11 @@ import OrbKit
 
 /// Draws the orb with Metal and lets clicks outside the ball fall through to
 /// whatever is behind. Dragging the ball turns it (`OrbSpin`), cmd-dragging
-/// moves the window, and a click drops a rock or opens a pin's peek
+/// moves the window, and a click drops a rock or wiggles a tower
 /// (`OrbGesture` decides which).
 final class OrbView: MTKView, MTKViewDelegate {
     /// Called when a cmd-drag ends, so the window's new position can be saved.
     var onMoved: (() -> Void)?
-    /// Called when a drag starts turning the orb (the peek closes, or its
-    /// arrow would drift off the pin).
-    var onTurnStarted: (() -> Void)?
     /// The marks to draw at a moment. Polled about once a second: erosion is
     /// slow, and a live-state change showing up within a second is plenty.
     /// Nil until the sessions are ready (replayed, and ended ones found).
@@ -20,15 +17,8 @@ final class OrbView: MTKView, MTKViewDelegate {
     private var lastMarkRefresh: CFTimeInterval = -.infinity
     private static let markRefreshInterval: CFTimeInterval = 1
 
-    /// True while the peek is open. The orb's rotation holds while it's set
-    /// (so the pin stays under the peek's arrow); the warble and ripples carry on.
-    var pausesRotation = false
-    /// Called when a click (no drag) lands on a pin, with the pin's session
-    /// and a small rect round its head in this view's coordinates.
-    var onPinClicked: ((String, NSRect) -> Void)?
-
-    /// The animation clock: time, wall time and the spin (which stands still
-    /// while `pausesRotation` is set), stepped on twos when the theme asks.
+    /// The animation clock: time, wall time and the spin, stepped on twos
+    /// when the theme asks.
     private var clock = OrbClock()
 
     /// The orb's look and motion. Takes effect on the next tick.
@@ -54,7 +44,7 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// Set when the marks change, so the next tick draws them.
     private var needsPose = true
     /// The click being pressed, if any: it drops a rock where it lands, as
-    /// big as it's pressed, unless it turns into a drag or is on a pin.
+    /// big as it's pressed, unless it turns into a drag or is on a tower.
     private var clickRipple = ClickRipple()
     /// What the press under way turns into: a turn, a window move or a click.
     private var gesture = OrbGesture()
@@ -128,7 +118,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         }
         spin.advance(to: now - startTime)
         let newStep = clock.tick(
-            elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate }, spinPaused: pausesRotation,
+            elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate },
             spinRate: spin.spinRate)
         renderer.rotation = spin.rotation
         // The turn by hand sloshes the fluid: its acceleration, in the orb's
@@ -172,8 +162,9 @@ final class OrbView: MTKView, MTKViewDelegate {
         guard let window, mouseDownLocation == nil else { return }  // never flip mid-drag
         let inWindow = window.convertPoint(fromScreen: NSEvent.mouseLocation)
         let inView = convert(inWindow, from: nil)
-        // Pins can stand out past the ball's clickable disc.
-        let ignore = !OrbGeometry.isOnBall(inView, viewSize: bounds.size) && pin(at: inView) == nil
+        // Towers can stand out past the ball's clickable disc; the space
+        // round them still passes clicks through.
+        let ignore = !OrbGeometry.isOnBall(inView, viewSize: bounds.size) && tower(at: inView) == nil
         if window.ignoresMouseEvents != ignore {
             window.ignoresMouseEvents = ignore
         }
@@ -199,16 +190,16 @@ final class OrbView: MTKView, MTKViewDelegate {
         let inView = convert(event.locationInWindow, from: nil)
         mouseDownInView = inView
         let onBall = OrbGeometry.isOnBall(inView, viewSize: bounds.size)
-        let onPin = pin(at: inView) != nil
-        gesture.down(at: NSEvent.mouseLocation, onPin: onPin, onBall: onBall)
+        let tower = tower(at: inView)
+        gesture.down(at: NSEvent.mouseLocation, tower: tower, onBall: onBall)
         // A press on the bare ball drops a rock when it's let go, unless it
-        // turns into a drag; one on a pin opens the peek instead.
+        // turns into a drag; one on a tower wiggles it instead.
         let direction = onBall
-            ? OrbPins.surfaceDirection(
+            ? OrbGeometry.surfaceDirection(
                 at: inView, spinTime: clock.spinTime, viewSize: bounds.size,
                 rotationSpeed: theme.motion.rotationSpeed, rotation: spin.rotation)
             : nil
-        clickRipple.pressed(at: direction, onPin: onPin)
+        clickRipple.pressed(at: direction, onTower: tower != nil)
     }
 
     /// Force Touch trackpads report how hard the press is: a firmer press
@@ -224,7 +215,6 @@ final class OrbView: MTKView, MTKViewDelegate {
             clickRipple.dragged()
             if started == .turn {
                 spin.begin(at: orbPoint(mouseDownInView), time: CACurrentMediaTime() - startTime)
-                onTurnStarted?()
             }
         }
         switch gesture.drag {
@@ -254,13 +244,9 @@ final class OrbView: MTKView, MTKViewDelegate {
         switch gesture.up() {
         case .rock:
             if let rock { renderer.fluid.poke(rock) }
-        case .peek:
-            guard let window else { return }
-            let inView = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-            if let spot = pin(at: inView) {
-                let r = spot.hitRadius / 2
-                onPinClicked?(spot.sessionID, NSRect(x: spot.centre.x - r, y: spot.centre.y - r, width: 2 * r, height: 2 * r))
-            }
+        case .wiggle(let spot):
+            renderer.wiggle(spot)
+            needsPose = true
         case .turned:
             spin.end(time: CACurrentMediaTime() - startTime)
         case .movedWindow:
@@ -270,15 +256,14 @@ final class OrbView: MTKView, MTKViewDelegate {
         }
     }
 
-    // MARK: Pins
+    // MARK: Towers
 
-    /// The pin under `point` (this view's coordinates), if any.
-    private func pin(at point: NSPoint) -> PinSpot? {
-        OrbPins.hit(
-            point, marks: renderer.marks, heights: renderer.towerHeights, heads: renderer.pinHeads,
-            spinTime: clock.spinTime,
-            viewSize: bounds.size,
+    /// The tower under `point` (this view's coordinates), if any, where it
+    /// was last drawn.
+    private func tower(at point: NSPoint) -> TowerSpot? {
+        OrbTowers.hit(
+            point, marks: renderer.marks, heights: renderer.towerHeights, tips: renderer.towerTips,
+            spinTime: clock.spinTime, viewSize: bounds.size, towerWidthScale: theme.towerWidthScale,
             rotationSpeed: theme.motion.rotationSpeed, rotation: spin.rotation)
     }
-
 }

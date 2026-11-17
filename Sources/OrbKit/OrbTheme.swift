@@ -1,6 +1,7 @@
 /// One complete look for the orb: its body colour, its shading, the motion
 /// and physics its fluid follows, and its clock. Each theme has exactly one
-/// body colour; the Anthropic-red pin is the only exception, in every theme.
+/// body colour, with no exception: light may tint the shading, but never adds
+/// a second body colour.
 ///
 /// Adding a theme is a contained change: a new `static let` here, listed in
 /// `all`, built from values in `OrbLook`. A new kind of shading also needs a
@@ -120,8 +121,6 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         public var specularTone: Float
         /// Ink outline thickness round the orb, as a fraction of the core radius.
         public var outlineWidth: Float
-        /// Ink outline thickness round a pin, as a fraction of the core radius.
-        public var pinOutlineWidth: Float
         /// The ink's brightness, as a multiplier on the body colour.
         public var outlineTone: Float
         /// How far an edge must stand in front of the surface behind it to get
@@ -213,7 +212,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// Whether the theme draws ink hulls (an outline round the orb and its pins).
+    /// Whether the theme draws ink hulls (an outline round the orb).
     public var hasInk: Bool { outlineWidth > 0 }
 
     // MARK: Themes
@@ -240,7 +239,7 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
             bandThresholds: OrbLook.celBandThresholds,
             bandTones: Array(OrbLook.celBandTones.prefix(OrbLook.celBandCount)),
             specularCutoff: OrbLook.celSpecularCutoff, specularTone: OrbLook.celSpecularTone,
-            outlineWidth: OrbLook.outlineWidth, pinOutlineWidth: OrbLook.pinOutlineWidth,
+            outlineWidth: OrbLook.outlineWidth,
             outlineTone: OrbLook.outlineTone, interiorLineThreshold: OrbLook.interiorLineThreshold,
             interiorLineWidth: OrbLook.interiorLineWidth, interiorLineFade: OrbLook.interiorLineFade,
             edgeSoftness: OrbLook.celEdgeSoftness)),

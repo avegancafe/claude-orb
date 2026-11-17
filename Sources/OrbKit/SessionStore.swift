@@ -78,7 +78,6 @@ public struct SessionStore: Equatable, Sendable {
         session.endedAt = at
         session.liveState = .done
         session.waitingSince = nil
-        session.waitingReason = nil
         sessions[id] = session
         return before == .done ? nil : LiveStateChange(sessionID: id, from: before, to: .done, at: at)
     }
@@ -142,7 +141,7 @@ public struct SessionStore: Equatable, Sendable {
     /// An event the history already counts: its questions, work, times and
     /// folder are in the loaded session, so only its effect on live state is
     /// replayed. History doesn't save live state, so without this a session
-    /// still waiting across a relaunch of the orb would lose its pin until the
+    /// still waiting across a relaunch of the orb would stop waiting until the
     /// question was answered.
     private mutating func replayLiveState(_ event: OrbEvent) -> [LiveStateChange] {
         guard var session = sessions[event.sessionID] else { return [] }
@@ -179,29 +178,22 @@ public struct SessionStore: Equatable, Sendable {
             guard session.liveState != .waiting else { return }
             session.liveState = .waiting
             session.waitingSince = time
-            session.waitingReason = event.name == "PreToolUse"
-                ? .question(event.questions.first)
-                : .permission(tool: event.name == "PermissionRequest" ? event.detail : nil)
             guard counting else { return }
             session.questionCount += 1
             session.questionTimes.append(time)
-            if let question = event.questions.first { session.lastQuestion = question }
 
         case .work:
             session.waitingSince = nil
-            session.waitingReason = nil
-            // After SessionEnd only a resume brings a session back.
+                // After SessionEnd only a resume brings a session back.
             if session.endedAt == nil { session.liveState = .working }
 
         case .stop:
             session.waitingSince = nil
-            session.waitingReason = nil
-            session.liveState = .done
+                session.liveState = .done
 
         case .end:
             session.waitingSince = nil
-            session.waitingReason = nil
-            session.liveState = .done
+                session.liveState = .done
             session.endedAt = time
             session.endedBySessionEnd = true
 

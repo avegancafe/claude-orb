@@ -50,7 +50,7 @@ public struct Raindrops: Equatable, Sendable {
 ///
 /// It falls when the button comes up, never while it's held: a press that
 /// turns into a drag (which turns the orb, or with cmd moves the window)
-/// drops nothing. A press on a pin opens the peek instead, and never
+/// drops nothing. A press on a tower wiggles it instead, and never
 /// ripples. The rock is as big as the firmest the press got.
 ///
 /// Strength, as a share of the theme's `clickStrength`:
@@ -93,10 +93,10 @@ public struct ClickRipple: Equatable, Sendable {
     }
 
     /// The button went down. `direction` is the surface point under the
-    /// pointer, nil off the ball; `onPin` when it landed on a pin.
-    public mutating func pressed(at direction: SIMD3<Float>?, onPin: Bool) {
+    /// pointer, nil off the ball; `onTower` when it landed on a tower.
+    public mutating func pressed(at direction: SIMD3<Float>?, onTower: Bool) {
         press = nil
-        guard let direction, !onPin else { return }
+        guard let direction, !onTower else { return }
         press = Press(direction: direction)
     }
 

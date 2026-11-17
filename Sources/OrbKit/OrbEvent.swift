@@ -21,7 +21,7 @@ public struct OrbEvent: Equatable, Sendable {
     public var cwd: String?
     /// How long a tool call took (PostToolUse and PostToolUseFailure).
     public var durationMS: Int?
-    /// The question text of an AskUserQuestion call, for the peek.
+    /// The question text of an AskUserQuestion call, for the event log.
     public var questions: [String]
     /// Set when the event fired inside a subagent (and on SubagentStart and
     /// SubagentStop). Subagent work never changes the parent's live state.

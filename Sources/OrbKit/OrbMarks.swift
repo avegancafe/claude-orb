@@ -31,7 +31,7 @@ public struct Mark: Equatable, Sendable {
     public var workTimes: [Double]
     /// When the current wait started, on the same clock; nil unless waiting.
     public var waitingSince: Double?
-    /// The session the marks belong to, so a click on its pin can find it.
+    /// The session the marks belong to, so the fluid and a click on its tower can find it.
     public var sessionID: String
 
     public init(

@@ -180,7 +180,8 @@ struct FluidTests {
             #expect(fluid.energy.isFinite)
             most = max(most, fluid.energy)
             for i in anchors.indices {
-                #expect(abs(fluid.towerHeight("s\(i)")) <= OrbLook.towerMaxHeight * (1 + OrbLook.towerOvershootLimit))
+                // Waiting towers stretch, under their own, taller cap.
+                #expect(abs(fluid.towerHeight("s\(i)")) <= OrbLook.towerHeightLimit(stretch: OrbLook.waitingStretch))
             }
         }
         for h in fluid.renderHeights() { #expect(abs(h) <= OrbLook.waveMaxHeight) }

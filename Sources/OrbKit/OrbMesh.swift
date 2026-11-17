@@ -67,48 +67,6 @@ public enum OrbMesh {
         return levels
     }
 
-    /// A pin standing along +y from the origin: a thin open stem up to
-    /// `OrbLook.pinStemLength`, then a ball head. Six floats per vertex,
-    /// position then normal.
-    public static func pin(segments: Int = 12) -> (vertices: [Float], indices: [UInt32]) {
-        var vertices: [Float] = []
-        var indices: [UInt32] = []
-        let length = OrbLook.pinStemLength, stem = OrbLook.pinStemRadius, head = OrbLook.pinHeadRadius
-
-        // Stem: an open cylinder (its foot is buried in the peak).
-        for ring in 0...1 {
-            for i in 0...segments {
-                let a = Float(i) / Float(segments) * 2 * .pi
-                vertices += [cos(a) * stem, Float(ring) * length, sin(a) * stem, cos(a), 0, sin(a)]
-            }
-        }
-        let row = UInt32(segments + 1)
-        for i in 0..<UInt32(segments) {
-            indices += [i, i + row, i + 1, i + 1, i + row, i + row + 1]
-        }
-
-        // Head: a UV sphere centred on the stem's top.
-        let first = UInt32(vertices.count / 6)
-        let rings = segments / 2
-        for r in 0...rings {
-            let polar = Float(r) / Float(rings) * .pi
-            for i in 0...segments {
-                let a = Float(i) / Float(segments) * 2 * .pi
-                let n = SIMD3<Float>(sin(polar) * cos(a), cos(polar), sin(polar) * sin(a))
-                vertices += [n.x * head, length + n.y * head, n.z * head, n.x, n.y, n.z]
-            }
-        }
-        for r in 0..<UInt32(rings) {
-            for i in 0..<UInt32(segments) {
-                let a = first + r * row + i, b = a + row
-                indices += [a, b, a + 1, a + 1, b, b + 1]
-            }
-        }
-        return (vertices, indices)
-    }
-}
-
-extension OrbMesh {
     /// One bristling spike, as parameters the shader shapes per theme: three
     /// floats per vertex, the direction round it (cos, sin) and the share of
     /// the way out from the tip (0) to the rim (1). Rings bunch towards the
