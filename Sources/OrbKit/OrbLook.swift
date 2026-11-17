@@ -587,12 +587,12 @@ public enum OrbLook {
     /// The flare's power: the profile is (1 - r)^power, so above 1 the base
     /// meets the fluid tangentially and the tip ends in a sharp point.
     public static let bristlePower: Float = 2.2
-    /// Spikes stay clear of marks: none within this of a tower's foot (in
-    /// tower widths) or a fresh valley (radians), fading in over the next
-    /// `bristleClearFade` radians.
-    public static let bristleTowerClear: Float = 1.35
-    public static let bristleValleyClear: Float = 0.34
-    public static let bristleClearFade: Float = 0.1
+    /// Spikes cover the whole surface, towers and valleys included, except
+    /// the tip of a waiting tower, so its pin reads: none within this many
+    /// tower widths of its anchor, fading in over the next `bristleClearFade`
+    /// radians.
+    public static let bristlePinClear: Float = 0.3
+    public static let bristleClearFade: Float = 0.06
     /// How much of the sites stand at level 1 (the rest join as the level
     /// grows, all of them at `anticipationMaxLevel`).
     public static let bristleCoverage: Float = 0.85

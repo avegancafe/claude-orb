@@ -712,9 +712,11 @@ static VertexOut spikeVertex(uint vid, uint iid, const device SpikeVertex *verti
     SurfaceVertex foot = surface[uint(more.x)];
     // At the nearest mesh point's height and slope, carried over to where
     // the spike is (a hair off it as it swarms).
+    // The foot itself, not straight out along the spike's direction, so a
+    // spike on a tower's flank rides it as the tower leans and rattles.
     float r = length(foot.position.xyz);
     float3 dir = normalize(spike.xyz);
-    float3 base = dir * r;
+    float3 base = foot.position.xyz + (dir - foot.position.xyz / max(r, 1e-4)) * r;
     float3 up = normalize(foot.normal.xyz + dir - foot.position.xyz / max(r, 1e-4));
     float3 helper = abs(up.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
     float3 t1 = normalize(cross(up, helper));
