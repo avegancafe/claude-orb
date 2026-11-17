@@ -141,10 +141,10 @@ struct DropletTests {
         let fluid = Self.fluid(.standard)
         fluid.advance(to: 0, marks: [])
         let droplet = try #require(fluid.dropletModel)
-        var rng = SystemRandomNumberGenerator()
+        var rng = SplitMix64(seed: 7)
         var biggest: Float = 0
         for k in 0..<10 {
-            let d = simd_normalize(SIMD3<Float>(Float.random(in: -1...1, using: &rng), Float.random(in: -1...1, using: &rng), 1))
+            let d = simd_normalize(SIMD3<Float>(rng.nextSigned(), rng.nextSigned(), 1))
             fluid.poke(ClickRipple.Impulse(direction: d, share: 1))
             for t in stride(from: Double(k) + 0.1, through: Double(k) + 1, by: 0.1) {
                 fluid.advance(to: t, marks: [])
@@ -199,12 +199,12 @@ struct DropletTests {
     @Test func heavyClickingStaysBounded() {
         let fluid = Self.fluid(.standard)
         fluid.advance(to: 0, marks: [])
-        var rng = SystemRandomNumberGenerator()
+        var rng = SplitMix64(seed: 7)
         var most = 0.0
         // Ten clicks a second, full force, for twenty seconds.
         for s in 1...200 {
-            let d = simd_normalize(SIMD3<Float>(Float.random(in: -1...1, using: &rng), Float.random(in: -1...1, using: &rng),
-                                                Float.random(in: -1...1, using: &rng)) + [0, 0, 1e-3])
+            let d = simd_normalize(SIMD3<Float>(rng.nextSigned(), rng.nextSigned(),
+                                                rng.nextSigned()) + [0, 0, 1e-3])
             fluid.poke(ClickRipple.Impulse(direction: d, share: 1.5))
             fluid.advance(to: Double(s) / 10, marks: [])
             #expect(fluid.energy.isFinite)
@@ -246,6 +246,11 @@ struct DropletTests {
         #expect(q(jelly) > q(ferro))
         #expect(q(urchin) < q(ferro))
         #expect(urchin.damping(2) > ferro.damping(2))
+        // Sea urchin is slow, Jelly a little slower than Ferrofluid; its body too.
+        func w(_ p: OrbDroplet.Parameters) -> Float { p.frequencySquared(2).squareRoot() }
+        #expect(w(urchin) < 0.7 * w(ferro))
+        #expect(w(jelly) < w(ferro))
+        #expect(urchin.bodyFrequency < ferro.bodyFrequency)
     }
 
     @Test func aDropletDoesntSquashOnTopOfItsOwnModes() {
