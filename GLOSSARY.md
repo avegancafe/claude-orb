@@ -8,9 +8,9 @@
 
 **Magnet**: the imagined pull above each ongoing session's anchor that draws its tower up out of the fluid. A magnet appears when the session starts, pulls a little harder or eases off as the session works, yanks on each question, and vanishes when the session ends. While it's there it also flutters, pulling a little harder or softer at random moments, so its tower never stands perfectly still.
 
-**Warble**: the waves that run across the fluid after something happens: a magnet appearing, vanishing or changing its pull, a raindrop, or a click. Nothing moves the surface on its own, so with nothing happening the waves settle and the fluid goes still. It isn't a live state, and pins don't warble.
+**Warble**: the motion that runs through the fluid after something happens: a magnet appearing, vanishing or changing its pull, a raindrop, or a click. Depending on the fluid chosen in the menu, it's waves rolling across the surface or the whole droplet wobbling and jittering. Nothing moves the surface on its own, so with nothing happening the warble settles and the fluid goes still. It isn't a live state, and pins don't warble.
 
-**Raindrop**: a small, semi-random impact every few seconds on the surface that sends rings rippling across the fluid. It isn't a live state and means nothing about any session.
+**Raindrop**: a small, semi-random impact every few seconds on the surface that sets the fluid warbling: rings rippling across it, or a small wobble of the droplet. It isn't a live state and means nothing about any session.
 
 **Anchor**: the point on the orb's surface a session claims when it starts, picked with Perlin noise. All of that session's marks are made there.
 
@@ -36,7 +36,7 @@
 
 **Peek**: the small panel a pin opens when you click it. It shows the waiting session's name, project folder, the exact question it's asking and how long it has waited, plus a way to jump to the session. Named after the same panel in Claude Code's agent view.
 
-**Click ripple**: the orb's surface responding to a click, like a raindrop you make yourself. Rings spread out from the click point, sized by how hard you press. It moves only the bare surface, never marks, so it can't be mistaken for a working tower's ripple. It isn't a live state. Hovering does nothing.
+**Click ripple**: the orb's surface responding to a click, like a raindrop you make yourself. The fluid warbles from the click point (rings spreading out, or the droplet jolted into a wobble), sized by how hard you press. It moves only the bare surface, never marks, so it can't be mistaken for a working tower's ripple. It isn't a live state. Hovering does nothing.
 
 **Erosion**: the slow weathering that softens valleys over time, so the orb shows recent work and stays readable.
 
