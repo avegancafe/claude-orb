@@ -27,12 +27,6 @@ struct ThemePhysicsTests {
 
     static func overshoot(_ r: (heights: [Float], target: Float)) -> Float { r.heights.max()! / r.target }
 
-    /// Seconds until the tower stays within 5% of its pull.
-    static func settleTime(_ r: (heights: [Float], target: Float)) -> Double {
-        let last = r.heights.lastIndex { abs($0 - r.target) > 0.05 * r.target } ?? 0
-        return Double(last + 1) / 60
-    }
-
     /// Wave energy left `after` seconds past a snap-back's peak, as a share of the peak.
     static func waveRetention(_ motion: OrbTheme.Motion, after: Double = 2) -> Double {
         // Without raindrops, so only the tower's waves are measured.
@@ -55,7 +49,10 @@ struct ThemePhysicsTests {
 
     @Test func jellyJigglesLongerAndSpringierThanFerrofluid() {
         #expect(Self.overshoot(Self.jellyRise) > Self.overshoot(Self.ferrofluidRise))
-        #expect(Self.settleTime(Self.jellyRise) > 1.5 * Self.settleTime(Self.ferrofluidRise))
+        // Rings down longer after a snap-back. (Measured there, not on the
+        // rise: a working tower's flutter moves its pull by more than the
+        // rise's 5% band, and Ferrofluid's quicker spring chases every move.)
+        #expect(SnappierMotionTests.snapBack(.jelly) > 1.5 * SnappierMotionTests.snapBack(.standard))
         #expect(Self.waveRetention(.jelly) > Self.waveRetention(.standard), "jelly should slosh on")
     }
 
@@ -89,7 +86,7 @@ struct ThemePhysicsTests {
         #expect(a.currentSway(at: 3, motion: .jelly) == 0)
     }
 
-    @Test(arguments: [OrbTheme.Motion.jelly, .urchin])
+    @Test(arguments: OrbTheme.all.map(\.motion))
     func longRunsStayBounded(motion: OrbTheme.Motion) {
         // A working session with work every 1.5 s for a minute, then it ends.
         let fluid = OrbFluid(renderLevels: Self.levels, motion: motion)

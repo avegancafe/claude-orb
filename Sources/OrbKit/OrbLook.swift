@@ -192,8 +192,8 @@ public enum OrbLook {
     /// A chunk hangs on a spring to where the body would carry it (ω,
     /// radians per second; ζ), so it lags the body's moves (the spin, a
     /// drag, a click's squash), sways, and settles.
-    public static let jellyChunkFrequency: Float = 6
-    public static let jellyChunkDamping: Float = 0.2
+    public static let jellyChunkFrequency: Float = 10.4
+    public static let jellyChunkDamping: Float = 0.35
     /// A click shoves every chunk away from where the rock lands (core
     /// radii per second, per unit of the press's share), nearer ones more:
     /// the ones on the far side get this share of it.
@@ -220,13 +220,13 @@ public enum OrbLook {
 
     /// Physics: a slower, springier magnet than Ferrofluid's (ω, radians per
     /// second; ζ), so a tower rising or snapping back jiggles for a while.
-    public static let jellyMagnetFrequency: Float = 4.5
-    public static let jellyMagnetDamping: Float = 0.07
+    public static let jellyMagnetFrequency: Float = 7.8
+    public static let jellyMagnetDamping: Float = 0.12
     /// Waves: slower and much less damped (γ), and a softer pull back to
     /// round (k), so the body sloshes and wobbles as one.
     public static let jellyWaveSpeed: Float = 0.38
-    public static let jellyWaveDamping: Float = 0.3
-    public static let jellyWaveStiffness: Float = 1.2
+    public static let jellyWaveDamping: Float = 0.9
+    public static let jellyWaveStiffness: Float = 3.6
     /// A rock dropped in the jelly squashes the whole body by this share of
     /// its radius (per unit of the press's share), and it wobbles back.
     public static let jellyClickWobble: Float = 0.04
@@ -311,12 +311,12 @@ public enum OrbLook {
     /// Physics: a lazy spin, as if drifting.
     public static let urchinRotationSpeed: Float = 0.16
     /// Spines are slow, heavily damped springs (fluid drag): ω, ζ.
-    public static let urchinMagnetFrequency: Float = 2.2
+    public static let urchinMagnetFrequency: Float = 5.4
     public static let urchinMagnetDamping: Float = 0.75
     /// Ripples are slow and muffled: low speed, high damping.
     public static let urchinWaveSpeed: Float = 0.22
-    public static let urchinWaveDamping: Float = 1.8
-    public static let urchinWaveStiffness: Float = 2.5
+    public static let urchinWaveDamping: Float = 6.3
+    public static let urchinWaveStiffness: Float = 12
     /// Clicks underwater: the heavy fluid smears each pulse over a couple of
     /// seconds, so a burst's pulses come this far apart: three slow thumps.
     public static let urchinClickPulseGap: Double = 24 / animationStepRate
@@ -531,8 +531,8 @@ public enum OrbLook {
     /// A body's wobble after an impact (themes with `clickBodyWobble`): its
     /// frequency (Hz) and how fast it dies away (seconds, 1/e), and the most
     /// squash however many pile up (a share of the radius).
-    public static let bodyWobbleRate: Double = 2.6
-    public static let bodyWobbleDecay: Double = 0.6
+    public static let bodyWobbleRate: Double = 4.5
+    public static let bodyWobbleDecay: Double = 0.2
     public static let bodyWobbleMax: Float = 0.1
     /// The fastest any push (a drop or a pile of clicks) leaves the surface
     /// moving, in core radii per second: rapid force clicks on one spot stack

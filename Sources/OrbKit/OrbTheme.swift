@@ -172,6 +172,10 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
         /// then wobbles back (a share of the radius per unit of the press's
         /// share); 0 for a body that doesn't.
         public var clickBodyWobble: Float = 0
+        /// The body's wobble back from that squash: its frequency (Hz) and
+        /// how fast it dies away (seconds, 1/e).
+        public var bodyWobbleRate: Double = OrbLook.bodyWobbleRate
+        public var bodyWobbleDecay: Double = OrbLook.bodyWobbleDecay
         /// Turning the orb by hand: how hard its angular acceleration sloshes
         /// the fluid, how far towers' tips lag behind, and the lag spring's
         /// frequency and damping (see `OrbLook.spinSlosh`, `towerLag*`).
@@ -293,10 +297,16 @@ public struct OrbTheme: Equatable, Identifiable, Sendable {
 
 extension OrbTheme.Motion {
     /// The fluid's motion as `OrbLook` and these placeholders set it.
+    ///
+    /// Every theme's towers, waves and wobbles settle about three times
+    /// faster than they first did (`SnappierMotionTests`): a magnet's ζω and
+    /// a wave's γ roughly tripled, its ω and k raised with them so it still
+    /// bounces and sloshes rather than oozing to rest. Each theme kept its
+    /// place relative to the others.
     // PROVISIONAL: "How does the orb look and move?"
     public static let standard = OrbTheme.Motion(
-        rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: 6, magnetDamping: 0.14,
-        waveSpeed: 0.45, waveDamping: 0.9, waveStiffness: 2)
+        rotationSpeed: OrbLook.rotationSpeed, magnetFrequency: 10.4, magnetDamping: 0.24,
+        waveSpeed: 0.45, waveDamping: 2.4, waveStiffness: 6)
 
     /// Cel: the standard fluid, with raindrops a little rarer and firmer and
     /// clicks firmer, so each ripple crosses a band edge and reads on twos.
