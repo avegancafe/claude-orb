@@ -333,6 +333,9 @@ public final class OrbFluid {
         let reach = cos(min(3 * radius, .pi))
         let clear = OrbLook.markClearance
         let anchors = towers.values.map(\.mark.anchor)
+        // A narrow push (a raindrop) moves a whole droplet hardly at all;
+        // it's boosted so it still jostles it (`dropletNarrowPushBoost`).
+        let dropletBoost = max(1, pow(OrbLook.clickRadius / radius, OrbLook.dropletNarrowPushBoost))
         if anchors.contains(where: { acos(min(max(simd_dot(centre, $0), -1), 1)) < clear }) { return }
         for i in points.indices {
             let c = simd_dot(points[i], centre)
@@ -346,7 +349,7 @@ public final class OrbFluid {
             // A droplet takes the same push into its modes (and caps its
             // own speed).
             if let droplet {
-                droplet.kick(point: i, by: -strength * weight)
+                droplet.kick(point: i, by: -strength * weight * dropletBoost)
                 continue
             }
             // However many clicks pile up on one spot, the surface there never
@@ -489,7 +492,7 @@ public final class OrbFluid {
     /// halfway between its parents.
     public func renderHeights() -> [Float] {
         syncDroplet()
-        let top = OrbLook.waveMaxHeight
+        let top = surfaceLimit
         var out = height.map { top * tanh($0 / top) }
         out.reserveCapacity(height.count + renderParents.count)
         for parents in renderParents {
@@ -536,7 +539,7 @@ public final class OrbFluid {
             let d = simd_dot(p, direction)
             if d > bestDot { bestDot = d; best = i }
         }
-        let top = OrbLook.waveMaxHeight
+        let top = surfaceLimit
         return top * tanh(height[best] / top)
     }
 
@@ -549,6 +552,10 @@ public final class OrbFluid {
     /// droplet's l = 1 jitter, which everything on it rides along with.
     /// Zero for the wave grid.
     public func bodyOffset() -> SIMD3<Float> { droplet?.bodyOffset ?? .zero }
+
+    /// How far the surface may rise or sink, softly: a droplet's whole-body
+    /// squash reaches further than a wave's crest.
+    var surfaceLimit: Float { droplet == nil ? OrbLook.waveMaxHeight : OrbLook.dropletMaxHeight }
 
     /// The droplet, for tests.
     var dropletModel: OrbDroplet? { droplet }
