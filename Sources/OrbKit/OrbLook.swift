@@ -699,15 +699,17 @@ public enum OrbGeometry {
     /// The farthest anything drawn can get from the centre, in object units
     /// (the core sphere has radius 1): the tallest tower (fully stretched by
     /// a wait, at its softly limited overshoot) on a valley's mound, topped
-    /// by a wave and the tallest spike of any theme; plus the widest ink
-    /// outline of any theme, so the orb keeps its size (and the hit-test its
-    /// disc) when the theme changes.
+    /// by the surface's furthest swell (a wave, or the droplet's wobble) and
+    /// the tallest spike of any theme, the droplet's whole body shifted as
+    /// far as it goes; plus the widest ink outline of any theme, so the orb
+    /// keeps its size (and the hit-test its disc) when the theme or fluid
+    /// changes.
     public static var maxRadius: Float {
         let tower = OrbLook.towerHeightLimit(stretch: OrbLook.waitingStretch) + OrbLook.valleyMaxHeight
         let spike = (OrbTheme.all.map(\.bristle.height).max() ?? 0) * OrbLook.anticipationMaxLevel
-        let surface = OrbLook.waveMaxHeight + spike
+        let surface = max(OrbLook.waveMaxHeight, OrbLook.dropletMaxHeight) + spike
         let outline = OrbTheme.all.map(\.outlineWidth).max() ?? 0
-        return 1 + tower + surface + outline
+        return 1 + tower + surface + OrbLook.dropletMaxOffset + outline
     }
 
     /// Normalized-device units per object unit.

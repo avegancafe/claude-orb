@@ -86,11 +86,13 @@ struct WaitingStretchTests {
         }
         let cap = OrbLook.towerHeightLimit(stretch: OrbLook.waitingStretch)
         #expect(highest <= cap)
-        // The tip, a wave and the tallest spike on top, and the ink, fit
+        // The tip, the surface's swell (waves or the droplet's) and the
+        // tallest spike on top, the droplet's body shift and the ink fit
         // inside the view: the projection maps `maxRadius` to `viewFill` of
         // the half-width, whatever the window's size.
         let spike = (OrbTheme.all.map(\.bristle.height).max() ?? 0) * OrbLook.anticipationMaxLevel
-        let reach = 1 + OrbLook.valleyMaxHeight + cap + OrbLook.waveMaxHeight + spike
+        let swell = max(OrbLook.waveMaxHeight, OrbLook.dropletMaxHeight)
+        let reach = 1 + OrbLook.valleyMaxHeight + cap + swell + spike + OrbLook.dropletMaxOffset
         #expect(reach <= OrbGeometry.maxRadius)
         #expect(OrbGeometry.maxRadius * OrbGeometry.projectionScale <= 1)
     }
