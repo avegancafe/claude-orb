@@ -247,7 +247,10 @@ public struct JellyChunks: Equatable, Sendable {
             var x = position[i], v = velocity[i]
             for s in 1...steps {
                 let a = anchor[i] + anchorSpeed[i] * (Float(s) * dt)
-                v += (-w * w * (x - a) - 2 * z * w * (v - anchorSpeed[i])) * dt
+                // Split up so the type checker doesn't time out on newer toolchains.
+                let spring = (x - a) * (-w * w)
+                let damper = (v - anchorSpeed[i]) * (2 * z * w)
+                v += (spring - damper) * dt
                 x += v * dt
             }
             position[i] = x
