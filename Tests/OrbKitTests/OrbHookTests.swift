@@ -168,23 +168,21 @@ struct OrbHookTests {
              "tool_input":{"command":"echo BASH-SECRET-789","questions":[{"question":"NOT-A-REAL-QUESTION"}]}}
             """#)
         #expect(!line.contains("BASH-SECRET-789"))
-        #expect(!line.contains("NOT-A-REAL-QUESTION"), "only AskUserQuestion keeps question text")
+        #expect(!line.contains("NOT-A-REAL-QUESTION"))
         #expect(Set(try Self.eventObject(line).keys) == ["session_id", "hook_event_name", "tool_name"])
     }
 
-    @Test func askUserQuestionTextReachesTheFile() throws {
+    @Test func askUserQuestionTextNeverReachesTheFile() throws {
+        // The app only needs to know a question was asked, not what it says.
         let line = try Self.recorded(#"""
             {"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion",
              "tool_input":{"questions":[
                {"question":"Which branch should I rebase onto?","header":"Branch",
-                "options":[{"label":"main","description":"OPTION-DETAIL"}],"multiSelect":false},
-               {"question":"Run the tests first?","options":[]}]}}
+                "options":[{"label":"main","description":"OPTION-DETAIL"}],"multiSelect":false}]}}
             """#)
-        let event = try Self.eventObject(line)
-        #expect(event["questions"] as? [String] == ["Which branch should I rebase onto?", "Run the tests first?"])
+        #expect(!line.contains("Which branch"))
         #expect(!line.contains("OPTION-DETAIL"))
-        let parsed = try #require(OrbEvent.parse(line: Data(line.utf8)))
-        #expect(parsed.questions.count == 2)
+        #expect(Set(try Self.eventObject(line).keys) == ["session_id", "hook_event_name", "tool_name"])
     }
 
     @Test func keepsEachEventsTellingField() throws {

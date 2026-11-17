@@ -12,8 +12,8 @@
 #
 # Only an ALLOWLIST of fields is kept (see %KEEP below), so prompts, tool
 # input, tool output and anything Claude Code adds to payloads later stay out
-# by default. The one piece of user content kept is the question text of an
-# AskUserQuestion call, which the peek will show.
+# by default. No user content is kept: an AskUserQuestion call is recorded by
+# its tool name only, never its question text.
 #
 # Rules (from "What can Claude Code hooks tell the orb?"):
 # - Always exit 0 and print nothing. Exit 2 would block the session; any other
@@ -84,15 +84,6 @@ sub allowlisted {
         my $value = $in->{$key};
         next if !defined $value || ref $value;
         $out{$key} = $key eq 'duration_ms' ? $value + 0 : clip("$value");
-    }
-    # The question text of an AskUserQuestion call, for the peek.
-    if (($name // '') eq 'PreToolUse' && ($in->{tool_name} // '') eq 'AskUserQuestion') {
-        my $questions = ref $in->{tool_input} eq 'HASH' ? $in->{tool_input}{questions} : undef;
-        if (ref $questions eq 'ARRAY') {
-            my @text = map { clip("$_->{question}") }
-                grep { ref $_ eq 'HASH' && defined $_->{question} && !ref $_->{question} } @$questions;
-            $out{questions} = \@text if @text;
-        }
     }
     return \%out;
 }

@@ -21,16 +21,13 @@ public struct OrbEvent: Equatable, Sendable {
     public var cwd: String?
     /// How long a tool call took (PostToolUse and PostToolUseFailure).
     public var durationMS: Int?
-    /// The question text of an AskUserQuestion call, for the event log.
-    public var questions: [String]
     /// Set when the event fired inside a subagent (and on SubagentStart and
     /// SubagentStop). Subagent work never changes the parent's live state.
     public var agentID: String?
 
     public init(
         time: UInt64, parentPID: Int32, sessionID: String, name: String,
-        detail: String? = nil, cwd: String? = nil, durationMS: Int? = nil, questions: [String] = [],
-        agentID: String? = nil
+        detail: String? = nil, cwd: String? = nil, durationMS: Int? = nil, agentID: String? = nil
     ) {
         self.time = time
         self.parentPID = parentPID
@@ -39,7 +36,6 @@ public struct OrbEvent: Equatable, Sendable {
         self.detail = detail
         self.cwd = cwd
         self.durationMS = durationMS
-        self.questions = questions
         self.agentID = agentID
     }
 
@@ -60,7 +56,6 @@ public struct OrbEvent: Equatable, Sendable {
             detail: detailKeys(for: name).lazy.compactMap { event[$0] as? String }.first,
             cwd: event["cwd"] as? String,
             durationMS: (event["duration_ms"] as? NSNumber)?.intValue,
-            questions: (event["questions"] as? [Any])?.compactMap { $0 as? String } ?? [],
             agentID: event["agent_id"] as? String)
     }
 
@@ -79,10 +74,6 @@ public struct OrbEvent: Equatable, Sendable {
         var parts = ["[\(sessionID.prefix(8))]", name]
         if let detail { parts.append(detail) }
         if let durationMS { parts.append("\(durationMS)ms") }
-        if let question = questions.first {
-            let short = question.count > 60 ? question.prefix(59) + "…" : Substring(question)
-            parts.append("\"\(short)\"")
-        }
         return parts.joined(separator: " ")
     }
 }
