@@ -164,6 +164,12 @@ public struct SessionStore: Equatable, Sendable {
     private static func updateLiveState(
         _ session: inout OrbSession, for event: OrbEvent, at time: Date, counting: Bool = true
     ) {
+        // An inferred end (a gone process, a long silence) was a guess: a later
+        // event from the session proves it alive, so it reopens. Only a resume
+        // undoes an explicit SessionEnd.
+        if let ended = session.endedAt, !session.endedBySessionEnd, time > ended, event.kind != .end {
+            session.endedAt = nil
+        }
         switch event.kind {
         case .question:
             guard session.endedAt == nil else { return }
@@ -197,10 +203,12 @@ public struct SessionStore: Equatable, Sendable {
             session.waitingReason = nil
             session.liveState = .done
             session.endedAt = time
+            session.endedBySessionEnd = true
 
         case .resume:
             // `--resume` keeps the session id, so it reopens the same session.
             session.endedAt = nil
+            session.endedBySessionEnd = false
 
         case .other:
             // e.g. Notification idle_prompt about 60 s after every Stop, or a

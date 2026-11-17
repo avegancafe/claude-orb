@@ -4,7 +4,7 @@
 
 **Theme**: one complete look for the orb: its body colour, shading, and the physics its fluid follows. Each theme has exactly one body colour, and the red pin is the only exception in every theme.
 
-**Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows. A session is ongoing from its start until it ends: either it closes, or its `claude` process goes away, or it stays silent for a very long time.
+**Session**: one Claude Code agent run on the Mac where the orb runs. Sessions are the only thing the orb shows. A session is ongoing from its start until it ends: either it closes, or its `claude` process goes away, or it stays silent for a very long time. A session that went away or quiet without closing comes back as soon as it's heard from again; a closed one comes back only when resumed.
 
 **Magnet**: the imagined pull above each ongoing session's anchor that draws its tower up out of the fluid. A magnet appears when the session starts, pulls a little harder or eases off as the session works, yanks on each question, and vanishes when the session ends. While it's there it also flutters, pulling a little harder or softer at random moments, so its tower never stands perfectly still.
 
