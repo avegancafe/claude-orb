@@ -23,6 +23,7 @@ enum OrbSize: Int, CaseIterable {
     case small = 240
     case medium = 360
     case large = 480
+    case extraLarge = 960
 
     static let `default` = OrbSize.medium
 
@@ -33,6 +34,7 @@ enum OrbSize: Int, CaseIterable {
         case .small: return "Small (240pt)"
         case .medium: return "Medium (360pt)"
         case .large: return "Large (480pt)"
+        case .extraLarge: return "Extra large (960pt)"
         }
     }
 }
