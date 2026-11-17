@@ -114,25 +114,23 @@ struct AnticipationTests {
     }
 
     @Test(arguments: OrbTheme.all)
-    func towersPinsAndValleysStayClear(theme: OrbTheme) {
+    func spikesCoverTowersAndValleysButLeaveThePinClear(theme: OrbTheme) {
         let anchors: [SIMD3<Float>] = [[0, 0, 1], simd_normalize([1, 1, 0]), [0, -1, 0]]
         let marks = [Self.mark(.waiting, id: "w", anchor: anchors[0]), Self.mark(.working, id: "k", anchor: anchors[1]),
                      Self.mark(.done, id: "d", anchor: anchors[2])]
         let bristle = Self.bristle(theme)
-        let spikes = bristle.spikes(
-            level: OrbLook.anticipationMaxLevel, time: 2, marks: marks,
-            towerWidth: OrbLook.towerWidth * theme.towerWidthScale)
+        let width = OrbLook.towerWidth * theme.towerWidthScale
+        let spikes = bristle.spikes(level: OrbLook.anticipationMaxLevel, time: 2, marks: marks, towerWidth: width)
         #expect(spikes.count > 300)
-        let clear = OrbLook.towerWidth * theme.towerWidthScale * OrbLook.bristleTowerClear
-        for spike in spikes {
-            let d = spike.direction
-            for (i, a) in anchors.enumerated() {
-                let angle = acos(min(1, simd_dot(d, a)))
-                // The done session's tower is gone, but its valley stays clear.
-                let reach = i == 2 ? OrbLook.bristleValleyClear : max(clear, OrbLook.bristleValleyClear)
-                #expect(angle > reach, "\(theme.name): a spike \(angle) rad from a mark")
-            }
+        func near(_ a: SIMD3<Float>, within reach: Float) -> Int {
+            spikes.filter { acos(min(1, simd_dot($0.direction, a))) < reach }.count
         }
+        // The waiting tower's tip, where its pin stands, stays clear...
+        #expect(near(anchors[0], within: width * OrbLook.bristlePinClear) == 0, "\(theme.name): a spike on the pin")
+        // ...but its flanks, the working tower and the done valley bristle.
+        #expect(near(anchors[0], within: width * 1.35) > 0, "\(theme.name): the waiting tower's flanks are bare")
+        #expect(near(anchors[1], within: width * 0.6) > 0, "\(theme.name): the working tower is bare")
+        #expect(near(anchors[2], within: 0.3) > 0, "\(theme.name): the valley is bare")
     }
 
     static func octants(_ points: [SIMD3<Float>]) -> [Int] {

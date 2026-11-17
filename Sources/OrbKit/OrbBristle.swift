@@ -279,20 +279,16 @@ public struct Bristle: Sendable {
         return 0.6 * quick + 0.4 * slow
     }
 
-    /// How much a direction stands clear of the marks: 0 within reach of a
-    /// tower's foot or a fresh valley, easing up to 1 past it. `heights` are
-    /// the towers' as drawn, by session: a tower still snapping back after
-    /// its session ended keeps its clearing.
+    /// How much a direction stands clear of the pins: 0 at the tip of a
+    /// waiting tower, where its pin stands, easing up to 1 just past it, and 1
+    /// everywhere else, towers and valleys included. `heights` is kept for
+    /// callers that pass the towers as drawn; only waiting marks matter here.
     public static func clearance(
         _ direction: SIMD3<Float>, marks: [Mark], towerWidth: Float, heights: [String: Float] = [:]
     ) -> Float {
         var clear: Float = 1
-        for mark in marks {
-            let valley = min(1, abs(mark.valley) / (0.3 * OrbLook.valleyMaxHeight)) * OrbLook.bristleValleyClear
-            let standing = mark.hasMagnet || (heights[mark.sessionID] ?? 0) > 0.005
-            let tower = standing ? towerWidth * OrbLook.bristleTowerClear : 0
-            let inner = max(valley, tower)
-            guard inner > 0 else { continue }
+        let inner = towerWidth * OrbLook.bristlePinClear
+        for mark in marks where mark.liveState == .waiting && !mark.ended {
             let angle = acos(max(-1, min(1, simd_dot(direction, mark.anchor))))
             guard angle < inner + OrbLook.bristleClearFade else { continue }
             let x = max(0, min(1, (angle - inner) / OrbLook.bristleClearFade))
