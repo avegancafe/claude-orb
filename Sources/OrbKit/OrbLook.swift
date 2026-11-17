@@ -675,6 +675,30 @@ public enum OrbLook {
     /// raindrops, click ripples) holds each pose for 1/12 s:
     /// "on twos" at 24 fps, for a crisp, hand-animated snap.
     public static let animationStepRate: Double = 12
+    /// Cel mixes cadences as hand-drawn animation does (`OrbCadence`): ones
+    /// for fast action, where twos would strobe; threes once all is calm.
+    /// Poses per second on ones and on threes (twos is `animationStepRate`).
+    public static let celOnesRate: Double = 24
+    public static let celThreesRate: Double = 8
+    /// The user's turn, in radians per second, that goes to ones (a pose of
+    /// twos would jump about 7°), and the lower one it must drop under to
+    /// leave them.
+    public static let celFastSpin: Float = 1.5
+    public static let celFastSpinExit: Float = 0.8
+    /// The fastest tower, in core radii per second, the same way: a
+    /// snap-back or a question's yank, not an ordinary bob.
+    public static let celFastTower: Float = 1.5
+    public static let celFastTowerExit: Float = 0.8
+    /// How long a click's rock or a tower's wiggle keeps ones, and the
+    /// least ones last once begun, in seconds.
+    public static let celBurst: Double = 0.35
+    public static let celMinOnes: Double = 0.25
+    /// Below these (radians per second; core radii per second) nothing
+    /// counts as moving, bar the automatic spin...
+    public static let celCalmSpin: Float = 0.05
+    public static let celCalmTower: Float = 0.05
+    /// ...and after this many calm seconds, twos ease to threes.
+    public static let celIdleAfter: Double = 4
     /// Cel: frame rate the view ticks at, two frames per pose. Frames that
     /// would repeat a pose skip the GPU, so it costs 12 renders a second. The
     /// tick also drives click-through, so it stays above the pose rate.
