@@ -239,7 +239,7 @@ public final class OrbFluid {
         }
         let last = Self.rockPulses(gap: motion.clickPulseGap).map(\.at).max() ?? 0
         bursts.removeAll { $0.start.map { $0 + last <= t + 1e-9 } ?? false }
-        impacts.removeAll { t - $0.time > 6 * OrbLook.bodyWobbleDecay }
+        impacts.removeAll { t - $0.time > 6 * motion.bodyWobbleDecay }
 
         // Turning the orb by hand: the surface tilts against the turn's
         // acceleration, piling up on the trailing side (a sideways slosh, as
@@ -386,7 +386,7 @@ public final class OrbFluid {
         var total: Float = 0
         for impact in impacts where now >= impact.time {
             let age = now - impact.time
-            let swing = exp(-age / OrbLook.bodyWobbleDecay) * sin(2 * .pi * OrbLook.bodyWobbleRate * age)
+            let swing = exp(-age / motion.bodyWobbleDecay) * sin(2 * .pi * motion.bodyWobbleRate * age)
             let a = -motion.clickBodyWobble * impact.share * Float(swing)
             let d = impact.direction
             let axis = simd_float3x3(columns: (d * d.x, d * d.y, d * d.z))
