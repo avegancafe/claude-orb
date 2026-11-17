@@ -251,8 +251,12 @@ struct OffscreenRenderTests {
         #expect(theme.isTranslucent ? alpha > 0 && alpha < 255 : alpha == 255,
                 "centre should be drawn (opaque, unless see-through), got alpha \(alpha)")
         let p = Pixel(r: bytes[centre + 2], g: bytes[centre + 1], b: bytes[centre], a: bytes[centre + 3])
-        #expect(Self.hueDistance(Self.hue(p), Self.hue(Self.pixel(theme.color))) <= 20,
-                "centre should be \(theme.name)'s colour, got \(p)")
+        if ThemeTests.isAchromatic(theme) {
+            #expect(ThemeTests.chroma(p) < 0.04, "centre should be \(theme.name)'s neutral, got \(p)")
+        } else {
+            #expect(Self.hueDistance(Self.hue(p), Self.hue(Self.pixel(theme.color))) <= 20,
+                    "centre should be \(theme.name)'s colour, got \(p)")
+        }
     }
 
     @Test(arguments: OrbTheme.all)
@@ -351,6 +355,12 @@ struct OffscreenRenderTests {
             #expect(centre.a > 0 && centre.a < 255, "\(theme.name) centre should be see-through, got alpha \(centre.a)")
         } else {
             #expect(centre.a == 255, "centre should be opaque, got alpha \(centre.a)")
+        }
+        if ThemeTests.isAchromatic(theme) {
+            // No hue to match: the centre is the neutral body, dark.
+            #expect(ThemeTests.chroma(centre) < 0.04 && ThemeTests.luma(centre) < 0.3,
+                    "\(theme.name) centre should be its dark neutral, got \(centre)")
+            return
         }
         let h = Self.hue(centre), want = Self.hue(Self.pixel(theme.color))
         #expect(Self.hueDistance(h, want) <= 15, "\(theme.name) centre hue \(h)° should be its colour's \(want)°")

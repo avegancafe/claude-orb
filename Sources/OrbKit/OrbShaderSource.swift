@@ -17,11 +17,11 @@ struct Uniforms {
     float4 material;      // z ambient
     float4 color;         // rgb
     float4 lightDir;      // xyz, towards the light
-    float4 shading;       // x model (0 smooth, 1 cel), y roughness, z specular strength, w smooth rim power
+    float4 shading;       // x model (0 smooth, 1 cel, 2 jelly, 3 urchin, 4 gloss), y roughness, z specular strength, w smooth rim power
     float4 cel;           // x band count, y specular cutoff, z specular tone, w ink tone
     float4 celThresholds; // where bands 1, 2, 3 begin
     float4 celTones;      // bands 0...3, as multipliers on the colour
-    float4 outline;       // x outer ink width, y unused, z interior line width, w object units per NDC depth
+    float4 outline;       // x outer ink width (Cel, Gloss), y unused, z interior line width, w object units per NDC depth
     float4 lines;         // x interior line threshold (depth gap), y fade, z band edge softness (pixels)
     float4 rim;           // rgb smooth shading's rim-light tint, w its strength (0 for none)
     // The stylized models' own block. style: x time (wall-clock seconds,
@@ -46,6 +46,11 @@ struct Uniforms {
     //   z bubble count, w bubble ring (share of radius); F x paper grain. Fragment buffer 2
     //   holds the bubbles: centre (xy, view heights from the top left) and
     //   radius (z).
+    // Gloss (4): A x fresnel base, y ground level, z sky level; B xy the
+    //   studio's horizon band (reflected y), zw the softbox's edge (cosines);
+    //   C x softbox level, yz the fill strip's edge, w its level; D x glint
+    //   strength, y glint shininess, z the outline's level (white at 1; its
+    //   width is outline.x, from points). No clock.
     float4 style;
     float4 styleA;
     float4 styleB;
@@ -550,6 +555,30 @@ static float3 smoothShade(float3 n, float3 base, constant Uniforms &U) {
     return saturate(diffuse + spec + rim);
 }
 
+// Glossy black: a black mirror. The body barely shows; what you see is the
+// studio it reflects (a ground/sky gradient, a hard-edged key softbox towards
+// the light, a dimmer strip behind and to the right) weighted by Schlick's
+// fresnel, so it is dark facing you and bright towards the edges, plus the
+// light's own tight white glint. All neutral: the body keeps its one colour.
+static float3 glossShade(float3 n, float3 base, constant Uniforms &U) {
+    float3 v = float3(0.0, 0.0, 1.0);
+    float3 r = reflect(-v, n);
+    float3 l = normalize(U.lightDir.xyz);
+    float facing = saturate(n.z);
+    float f0 = U.styleA.x;
+    float fresnel = f0 + (1.0 - f0) * pow(1.0 - facing, 5.0);
+    float room = mix(U.styleA.y, U.styleA.z, smoothstep(U.styleB.x, U.styleB.y, r.y));
+    float key = smoothstep(U.styleB.z, U.styleB.w, dot(r, l)) * U.styleC.x;
+    float3 fillDir = normalize(float3(0.75, 0.15, -0.45));
+    float fill = smoothstep(U.styleC.y, U.styleC.z, dot(r, fillDir)) * U.styleC.w;
+    float3 env = float3(room + key + fill) * fresnel;
+    float hemi = mix(0.6, 1.0, n.y * 0.5 + 0.5);
+    float3 body = base * U.material.z * hemi;
+    float3 h = normalize(l + v);
+    float glint = pow(saturate(dot(n, h)), U.styleD.y) * U.styleD.x;
+    return saturate(body + env + glint);
+}
+
 // The theme's shading model. A new model is a new function and a new case here
 // (and in `ShadingModel` on the Swift side).
 // Premultiplied: every model but Jelly is opaque.
@@ -559,11 +588,14 @@ static float4 shade(VertexOut in, float3 base, constant Uniforms &U, constant fl
         case 1: return float4(celShade(normalize(in.normal), base, U), 1.0);
         case 2: return shadeJelly(in, U, jelly);
         case 3: return float4(shadeUrchin(normalize(in.normal), base, in.position.xy, in.object, in.world, U, bubbles), 1.0);
+        case 4: return float4(glossShade(normalize(in.normal), base, U), 1.0);
         default: return float4(smoothShade(normalize(in.normal), base, U), 1.0);
     }
 }
 
 static float3 inkColour(constant Uniforms &U) {
+    // Gloss outlines its black body in white (a neutral level), not a darker body colour.
+    if (int(U.shading.x) == 4) { return float3(saturate(U.styleD.z)); }
     return saturate(U.color.rgb * U.cel.w);
 }
 

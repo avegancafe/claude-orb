@@ -23,6 +23,41 @@ public enum OrbLook {
     /// in front. Kept off the view axis so the highlight never sits dead centre.
     public static let lightDirection = SIMD3<Float>(-0.5, 0.6, 0.65)
 
+    // MARK: Ferrofluid theme (glossy black, like the real thing)
+
+    /// Ferrofluid's only colour: near-black and neutral. Real ferrofluid is a
+    /// black, oily mirror; almost all of what you see on it is reflection.
+    public static let ferrofluidColor = SIMD3<Float>(0.025, 0.025, 0.028)
+    /// The faint body showing through under the reflections.
+    public static let ferrofluidAmbient: Float = 0.6
+    /// Schlick's F0: how much it reflects facing the viewer. Oil-like.
+    public static let ferrofluidFresnelBase: Float = 0.06
+    /// The reflected studio's brightness below and above the horizon.
+    public static let ferrofluidGroundLevel: Float = 0.16
+    public static let ferrofluidSkyLevel: Float = 0.85
+    /// Where the reflected studio turns from ground to sky (reflected y).
+    public static let ferrofluidHorizon: ClosedRange<Float> = -0.05...0.35
+    /// The key softbox, reflected: a hard-edged bright patch towards the
+    /// light. Its edge as the cosine where it starts and where it's full,
+    /// and its brightness (before fresnel).
+    public static let ferrofluidSoftboxEdge: ClosedRange<Float> = 0.86...0.93
+    public static let ferrofluidSoftboxLevel: Float = 9
+    /// A second, dimmer strip light behind and to the right, so the far rim
+    /// catches a reflection too.
+    public static let ferrofluidFillEdge: ClosedRange<Float> = 0.55...0.8
+    public static let ferrofluidFillLevel: Float = 2.2
+    /// The light's own tight, white glint on top.
+    public static let ferrofluidGlintStrength: Float = 0.9
+    public static let ferrofluidGlintShininess: Float = 220
+    /// A thin white outline round the silhouette (body and towers), so the
+    /// black shape reads cleanly against a dark desktop as it turns. Its
+    /// width in points, whatever the orb's size, and its brightness.
+    public static let ferrofluidOutlinePoints: Float = 1
+    public static let ferrofluidOutlineLevel: Float = 1
+    /// The widest the outline may get, in core radii (it's set in points,
+    /// so it's widest on the smallest orb); room is kept for it in the view.
+    public static let ferrofluidOutlineMaxWidth: Float = 0.04
+
     // MARK: J2 Navy theme (one navy, semi-gloss, a cool rim)
 
     /// J2 Brand Navy, #292D4E (ADR-0001), the theme's only colour.

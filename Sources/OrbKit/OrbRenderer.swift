@@ -34,6 +34,7 @@ enum ShadingModel: Float {
     case cel = 1
     case jelly = 2
     case urchin = 3
+    case gloss = 4
 }
 
 public enum OrbRendererError: Error {
@@ -98,6 +99,9 @@ public final class OrbRenderer {
     /// Towers and valleys to draw, most recently active first. At most
     /// `OrbLook.maxMarks` are drawn.
     public var marks: [Mark] = []
+    /// Drawable pixels per point (the window's backing scale), for widths
+    /// set in points.
+    public var pixelsPerPoint: Float = 2
     /// How strongly the fluid bristles while a session waits.
     public private(set) var anticipation = Anticipation()
     /// The spike sites for this theme.
@@ -261,7 +265,8 @@ public final class OrbRenderer {
         towerHeights = heights
         var uniforms = Self.uniforms(
             time: time, aspect: aspect, markCount: drawnMarks.count, spinTime: spinTime,
-            theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation)
+            theme: theme, styleTime: wallTime, viewport: Self.viewport(of: pass), rotation: rotation,
+            pixelsPerPoint: pixelsPerPoint)
         // A body that wobbles on impact (Jelly) squashes before it spins.
         // A droplet's whole body jitters about the middle (its l = 1 mode):
         // the towers ride along.
@@ -495,7 +500,8 @@ public final class OrbRenderer {
     static func uniforms(
         time: Double, aspect: Float, markCount: Int = 0,
         spinTime: Double? = nil, theme: OrbTheme = .default, styleTime: Double? = nil,
-        viewport: SIMD2<Float> = [1, 1], rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+        viewport: SIMD2<Float> = [1, 1], rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1),
+        pixelsPerPoint: Float = 2
     ) -> OrbUniforms {
         let model = modelMatrix(spinTime: spinTime ?? time, rotationSpeed: theme.motion.rotationSpeed, rotation: rotation)
 
@@ -516,7 +522,7 @@ public final class OrbRenderer {
         // three tower widths and three valley widths, both have died away.
         let reach = 3 * max(OrbLook.towerWidth, OrbLook.valleyWidth * 1.5)
 
-        return OrbUniforms(
+        var u = OrbUniforms(
             model: model,
             projection: projection,
             tower: [OrbLook.towerWidth * theme.towerWidthScale, OrbLook.towerTipNarrowness, OrbLook.towerTipShare, OrbLook.valleyWidth],
@@ -532,6 +538,13 @@ public final class OrbRenderer {
             style: [Float((styleTime ?? time).truncatingRemainder(dividingBy: 3600)), viewport.y, viewport.x, 0],
             styleA: .zero, styleB: .zero, styleC: .zero, styleD: .zero, styleE: .zero, styleF: .zero
         ).with(shading: theme.shading)
+        // Gloss's white outline is set in points: turned into core radii for
+        // this view (2 NDC units span the view's height in pixels).
+        if case .gloss(let gloss) = theme.shading, gloss.outlinePoints > 0 {
+            let unitsPerPixel = 2 / (sy * max(viewport.y, 1))
+            u.outline.x = min(gloss.outlinePoints * pixelsPerPoint * unitsPerPixel, gloss.outlineMaxWidth)
+        }
+        return u
     }
 
     /// Up to four values, the rest filled with `filler`.
@@ -574,6 +587,12 @@ extension OrbUniforms {
             u.styleD = SIMD4(r.misregistration.x, r.misregistration.y, r.inkGamma, r.keyLine)
             u.styleE = [r.minDotPixels, r.lightLevel, 0, r.bubbleRing]
             u.styleF = [r.paperGrain, 0, 0, 0]
+        case .gloss(let g):
+            u.shading = [ShadingModel.gloss.rawValue, 0, 0, 0]
+            u.styleA = [g.fresnelBase, g.groundLevel, g.skyLevel, 0]
+            u.styleB = [g.horizon.lowerBound, g.horizon.upperBound, g.softboxEdge.lowerBound, g.softboxEdge.upperBound]
+            u.styleC = [g.softboxLevel, g.fillEdge.lowerBound, g.fillEdge.upperBound, g.fillLevel]
+            u.styleD = [g.glintStrength, g.glintShininess, g.outlineLevel, 0]
         }
         return u
     }

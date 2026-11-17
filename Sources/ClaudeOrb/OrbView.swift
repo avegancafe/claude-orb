@@ -121,6 +121,7 @@ final class OrbView: MTKView, MTKViewDelegate {
             elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate },
             spinRate: spin.spinRate)
         renderer.rotation = spin.rotation
+        renderer.pixelsPerPoint = Float(window?.backingScaleFactor ?? 2)
         // The turn by hand sloshes the fluid: its acceleration, in the orb's
         // own space, with which way the viewer is.
         let model = OrbRenderer.modelMatrix(
