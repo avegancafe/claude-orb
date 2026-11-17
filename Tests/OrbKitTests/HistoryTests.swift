@@ -9,7 +9,7 @@ struct HistoryTests {
         event("SessionStart", "startup", at: 0, session: "alpha", ppid: 501, cwd: "/code/orb"),
         event("UserPromptSubmit", at: 1, session: "alpha"),
         event("PostToolUse", "Bash", at: 5, session: "alpha", durationMS: 2500),
-        event("PreToolUse", "AskUserQuestion", at: 6, session: "alpha", questions: ["Ship it?"]),
+        event("PreToolUse", "AskUserQuestion", at: 6, session: "alpha"),
         event("PostToolUse", "AskUserQuestion", at: 30, session: "alpha", durationMS: 24000),
         event("Stop", at: 40, session: "alpha"),
         event("SessionStart", "startup", at: 50, session: "beta", ppid: 777, cwd: "/code/api"),
@@ -25,7 +25,7 @@ struct HistoryTests {
         event("PostToolUse", "Edit", at: 3605, session: "alpha", durationMS: 1000),
         event("PostToolUse", "Bash", at: 3606, session: "beta", durationMS: 3000),
         event("SessionStart", "startup", at: 3610, session: "gamma", cwd: "/code/web"),
-        event("PreToolUse", "AskUserQuestion", at: 3611, session: "gamma", questions: ["Which port?"]),
+        event("PreToolUse", "AskUserQuestion", at: 3611, session: "gamma"),
     ]
 
     static func store(_ events: [OrbEvent]) -> SessionStore {

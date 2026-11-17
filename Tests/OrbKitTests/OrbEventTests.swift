@@ -39,8 +39,7 @@ struct OrbEventTests {
 
         let ask = try #require(OrbEvent.parse(line: Self.line(
             #"{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","questions":["Ship it?","Now?"]}"#)))
-        #expect(ask.questions == ["Ship it?", "Now?"])
-        #expect(ask.logDescription == #"[s] PreToolUse AskUserQuestion "Ship it?""#)
+        #expect(ask.logDescription == "[s] PreToolUse AskUserQuestion", "no question text, even from an old file")
     }
 
     @Test func readsTheSubagent() throws {

@@ -38,7 +38,7 @@ Once the repo is public, `claude plugin marketplace add avegancafe/claude-orb` w
 
 On every hook event it appends one JSON line to `~/Library/Application Support/ClaudeOrb/events.jsonl` (private to your user) and nothing else: it never contacts the app, never blocks a session, and prints nothing. The app reads that file when it starts and follows it while it runs, so it doesn't matter which one starts first. For now the app only logs events by session; run it with `swift run ClaudeOrb` to see them, or `log stream --predicate 'subsystem == "dev.avegancafe.ClaudeOrb"'`.
 
-Each line keeps only what the orb needs: the session, the event name, the working folder, which subagent it came from (if any), the tool name and how long it took, why a session started or ended, the notification type, and, when Claude asks you something with AskUserQuestion, the question text. Prompts, tool input, tool output and anything else in the payload never reach the file. Once the file reaches 5 MB it's renamed to `events.1.jsonl`, replacing the previous one, so it never takes more than about 10 MB.
+Each line keeps only what the orb needs: the session, the event name, the working folder, which subagent it came from (if any), the tool name and how long it took, why a session started or ended, and the notification type. Question text (AskUserQuestion), prompts, tool input, tool output and anything else in the payload never reach the file. Once the file reaches 5 MB it's renamed to `events.1.jsonl`, replacing the previous one, so it never takes more than about 10 MB.
 
 ## History
 

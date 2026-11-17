@@ -6,12 +6,12 @@ import Testing
 /// Builds an event `seconds` after a fixed start, for session `session`.
 func event(
     _ name: String, _ detail: String? = nil, at seconds: Double, session: String = "s1",
-    durationMS: Int? = nil, questions: [String] = [], agent: String? = nil, ppid: Int32 = 100,
+    durationMS: Int? = nil, agent: String? = nil, ppid: Int32 = 100,
     cwd: String? = "/tmp/project"
 ) -> OrbEvent {
     OrbEvent(
         time: SessionStoreTests.start + UInt64(seconds * 1_000_000_000), parentPID: ppid, sessionID: session,
-        name: name, detail: detail, cwd: cwd, durationMS: durationMS, questions: questions, agentID: agent)
+        name: name, detail: detail, cwd: cwd, durationMS: durationMS, agentID: agent)
 }
 
 struct SessionStoreTests {
@@ -150,7 +150,7 @@ struct SessionStoreTests {
         #expect(session.waitingSince == Self.date(1))
 
         store.apply(event("PostToolUse", "Bash", at: 20))
-        store.apply(event("PreToolUse", "AskUserQuestion", at: 30, questions: ["Which colour?"]))
+        store.apply(event("PreToolUse", "AskUserQuestion", at: 30))
         session = try #require(store.sessions["s1"])
         #expect(session.questionCount == 2)
         #expect(session.questionTimes == [Self.date(1), Self.date(30)])
@@ -212,7 +212,7 @@ struct SessionStoreTests {
         store.apply(event("UserPromptSubmit", at: limit + 100, ppid: 777))
         #expect(store.sessions["s1"]?.endedAt == nil)
         #expect(state(store) == .working)
-        store.apply(event("PreToolUse", "AskUserQuestion", at: limit + 101, questions: ["Now?"], ppid: 777))
+        store.apply(event("PreToolUse", "AskUserQuestion", at: limit + 101, ppid: 777))
         let session = try #require(store.sessions["s1"])
         #expect(session.liveState == .waiting)
         #expect(session.anchor == anchor)
@@ -299,7 +299,7 @@ struct SessionStoreTests {
     @Test func aSubagentsQuestionDoesntMakeItsParentWait() throws {
         var store = SessionStore()
         store.apply(event("UserPromptSubmit", at: 0))
-        store.apply(event("PreToolUse", "AskUserQuestion", at: 1, questions: ["Which file?"], agent: "a1"))
+        store.apply(event("PreToolUse", "AskUserQuestion", at: 1, agent: "a1"))
         let session = try #require(store.sessions["s1"])
         #expect(session.liveState == .working)
         #expect(session.waitingSince == nil)
