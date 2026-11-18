@@ -20,6 +20,8 @@ final class OrbView: MTKView, MTKViewDelegate {
     /// The animation clock: time, wall time and the spin, stepped on twos
     /// when the theme asks.
     private var clock = OrbClock()
+    /// For a stepped theme (Cel): ones, twos or threes, from what's moving.
+    private var cadence = OrbCadence()
 
     /// The orb's look and motion. Takes effect on the next tick.
     var theme: OrbTheme {
@@ -117,6 +119,11 @@ final class OrbView: MTKView, MTKViewDelegate {
             needsPose = true
         }
         spin.advance(to: now - startTime)
+        if theme.stepRate != nil {
+            let towerSpeed = renderer.marks.map { abs(renderer.fluid.towerSpeed($0.sessionID)) }.max() ?? 0
+            clock.stepRate = cadence.update(
+                now: now, spinSpeed: spin.turnSpeed, towerSpeed: towerSpeed, dragging: spin.isDragging)
+        }
         let newStep = clock.tick(
             elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate },
             spinRate: spin.spinRate)
@@ -245,8 +252,10 @@ final class OrbView: MTKView, MTKViewDelegate {
         switch gesture.up() {
         case .rock:
             if let rock { renderer.fluid.poke(rock) }
+            cadence.impact(at: CACurrentMediaTime())
         case .wiggle(let spot):
             renderer.wiggle(spot)
+            cadence.impact(at: CACurrentMediaTime())
             needsPose = true
         case .turned:
             spin.end(time: CACurrentMediaTime() - startTime)

@@ -47,6 +47,10 @@ public struct OrbSpin: Equatable, Sendable {
 
     public var isDragging: Bool { drag != nil }
 
+    /// How fast the user's turn is going just now (radians per second): the
+    /// drag's or the fling's, not the automatic spin's.
+    public var turnSpeed: Float { simd_length(lastOmega) }
+
     /// The point on the core sphere's near side under view point `p`; off the
     /// ball, the nearest point on its rim.
     public static func arcballPoint(_ p: SIMD2<Float>) -> SIMD3<Float> {

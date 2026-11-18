@@ -41,7 +41,9 @@ public struct OrbClock {
             let index = Int64((elapsed * stepRate).rounded(.down))
             guard index != step else { return false }
             step = index
-            poseTime = Double(index) / stepRate
+            // A lower rate (ones to twos) can land on a step that began
+            // before the pose on screen: hold time there rather than go back.
+            poseTime = max(Double(index) / stepRate, time)
         } else {
             step = nil
             poseTime = elapsed
