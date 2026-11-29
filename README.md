@@ -4,6 +4,17 @@ A borderless macOS app: a rotating ball of glossy black ferrofluid. Each ongoing
 
 Early days, but the first version works end to end. A glossy black ferrofluid ball rotates in a floating, transparent window, run from a menu bar item. Claude Code sessions reach it through the `orb-hook` plugin. Each ongoing session claims an anchor where its magnet pulls up a tower, growing with the work done and yanked by every question. When the session goes done the tower snaps back and leaves a valley that erodes over time. Apart from a small raindrop every few seconds, nothing moves the fluid on its own: the waves come from these events, then settle. A waiting session's tower stretches up tall and rattles; click any tower to make it wiggle. History persists and can be exported and imported. Terrain, history format and look values are provisional until their design tickets close. The plan is a wayfinder map tracked in beads: run `bd list -l wayfinder:map`, and see [docs/wayfinding.md](docs/wayfinding.md).
 
+## Install
+
+On an Apple silicon Mac with macOS 14 or later:
+
+```fish
+brew install --cask avegancafe/tap/claude-orb
+open -a ClaudeOrb
+```
+
+Then connect Claude Code (below). Every push to `main` publishes a new release, so `brew upgrade --cask claude-orb` picks up the latest build. Releases are ad-hoc signed, not notarized; the cask clears the quarantine flag so Gatekeeper lets it open.
+
 ## Build and run
 
 Needs macOS 14 or later and the Xcode Command Line Tools (`xcode-select --install`). Xcode itself isn't needed.

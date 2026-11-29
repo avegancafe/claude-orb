@@ -1,0 +1,75 @@
+# Every push to main publishes v0.1.<run> and bumps the Homebrew cask in
+# avegancafe/homebrew-tap (orb-2ob.2). Releases ship from here, never by hand.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    env:
+      ORB_VERSION: 0.1.${{ github.run_number }}
+      ORB_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: scripts/test.sh
+
+      - name: Bundle
+        run: scripts/bundle.sh release
+
+      - name: Zip
+        id: zip
+        run: |
+          zip="ClaudeOrb-$ORB_VERSION.zip"
+          codesign --verify --deep --strict .build/ClaudeOrb.app
+          # ditto keeps the ad-hoc signature intact; plain zip can break it.
+          ditto -c -k --keepParent .build/ClaudeOrb.app "$zip"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(shasum -a 256 "$zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.zip.outputs.zip }}
+        # A re-run keeps the run number, so replace the asset rather than fail.
+        run: |
+          if gh release view "v$ORB_VERSION" >/dev/null 2>&1; then
+            gh release upload "v$ORB_VERSION" "$ZIP" --clobber
+          else
+            gh release create "v$ORB_VERSION" "$ZIP" \
+              --target "$GITHUB_SHA" --title "Claude Orb $ORB_VERSION" --generate-notes
+          fi
+
+      - name: Bump the cask
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          SHA256: ${{ steps.zip.outputs.sha256 }}
+        run: |
+          key="$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$TAP_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git clone --depth 1 git@github.com:avegancafe/homebrew-tap.git "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          cask=Casks/claude-orb.rb
+          sed -i '' -E "s/^  version \".*\"/  version \"$ORB_VERSION\"/" "$cask"
+          sed -i '' -E "s/^  sha256 \".*\"/  sha256 \"$SHA256\"/" "$cask"
+          if ! git diff --quiet; then
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -am "claude-orb $ORB_VERSION"
+            git push origin HEAD
+          fi
+          rm -f "$key"
