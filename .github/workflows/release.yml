@@ -43,9 +43,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ steps.zip.outputs.zip }}
+        # A re-run keeps the run number, so replace the asset rather than fail.
         run: |
-          gh release create "v$ORB_VERSION" "$ZIP" \
-            --target "$GITHUB_SHA" --title "Claude Orb $ORB_VERSION" --generate-notes
+          if gh release view "v$ORB_VERSION" >/dev/null 2>&1; then
+            gh release upload "v$ORB_VERSION" "$ZIP" --clobber
+          else
+            gh release create "v$ORB_VERSION" "$ZIP" \
+              --target "$GITHUB_SHA" --title "Claude Orb $ORB_VERSION" --generate-notes
+          fi
 
       - name: Bump the cask
         env:
@@ -61,8 +66,10 @@ jobs:
           cask=Casks/claude-orb.rb
           sed -i '' -E "s/^  version \".*\"/  version \"$ORB_VERSION\"/" "$cask"
           sed -i '' -E "s/^  sha256 \".*\"/  sha256 \"$SHA256\"/" "$cask"
-          git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -am "claude-orb $ORB_VERSION"
-          git push origin HEAD
+          if ! git diff --quiet; then
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -am "claude-orb $ORB_VERSION"
+            git push origin HEAD
+          fi
           rm -f "$key"
