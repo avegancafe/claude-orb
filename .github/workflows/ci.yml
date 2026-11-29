@@ -1,0 +1,25 @@
+# Builds and tests every PR and every push to main (orb-2ob.1).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: Build
+        run: swift build
+      - name: Test
+        run: scripts/test.sh
+      - name: Bundle
+        run: scripts/bundle.sh release

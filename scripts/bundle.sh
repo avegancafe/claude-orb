@@ -6,11 +6,15 @@
 # the bundle agree: no Dock icon, no app-switcher entry, from the first frame.
 #
 # Usage: scripts/bundle.sh [debug|release]   (default: release)
+# ORB_VERSION and ORB_BUILD set the bundle's version (default 0.1.0 and 1);
+# release CI sets them per run.
 # Output: .build/ClaudeOrb.app
 set -eu
 cd "$(dirname "$0")/.."
 
 config="${1:-release}"
+version="${ORB_VERSION:-0.1.0}"
+build="${ORB_BUILD:-1}"
 swift build -c "$config" --product ClaudeOrb
 bin="$(swift build -c "$config" --show-bin-path)/ClaudeOrb"
 
@@ -19,7 +23,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$bin" "$app/Contents/MacOS/ClaudeOrb"
 
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -33,9 +37,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>$version</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>$build</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -46,8 +50,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Ad-hoc sign so the binary runs without Gatekeeper complaints locally.
-# Real signing happens in CI later.
-codesign --force --sign - "$app" >/dev/null 2>&1 || true
+# Ad-hoc sign: there is no Developer ID, so releases ship ad-hoc signed too
+# and the Homebrew cask strips quarantine on install.
+codesign --force --sign - "$app"
 
 echo "$app"
