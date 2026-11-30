@@ -9,6 +9,7 @@ Early days, but the first version works end to end. A glossy black ferrofluid ba
 On an Apple silicon Mac with macOS 14 or later:
 
 ```fish
+brew trust avegancafe/tap   # Homebrew 7 loads third-party taps only once trusted
 brew install --cask avegancafe/tap/claude-orb
 open -a ClaudeOrb
 ```
