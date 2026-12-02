@@ -274,18 +274,19 @@ struct OffscreenRenderTests {
     }
 
     @Test func celPosesHoldForAWholeStep() throws {
-        // On twos: two moments inside one step render the very same pose,
-        // and the next step renders a different one. A waiting session's
-        // rattling tower is on, so the fluid's clock is stepped too.
+        // On twos: two moments inside one step render the very same pose
+        // while the spin is held (a drag holds it), and the next step renders
+        // a different one. A waiting session's rattling tower is on, so the
+        // fluid's clock is stepped too.
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
         let step = 1 / (try #require(OrbTheme.cel.stepRate))
         var clock = OrbClock(stepRate: OrbTheme.cel.stepRate)
         var wall = 800_000_000.0
         renderer.marks = [Self.waitingMark(at: wall)]
-        func frame(_ elapsed: Double) throws -> [UInt8] {
+        func frame(_ elapsed: Double, spinRate: Double = 0) throws -> [UInt8] {
             wall += 0.03  // the wall clock moves on every frame; only a new step reads it
-            clock.tick(elapsed: elapsed, wall: { wall })
+            clock.tick(elapsed: elapsed, wall: { wall }, spinRate: spinRate)
             return try Self.bytes(renderer: renderer, clock: clock)
         }
         let first = try frame(5 * step + 0.1 * step)
@@ -293,6 +294,26 @@ struct OffscreenRenderTests {
         #expect(first == second, "two moments in one step drew different frames")
         let next = try frame(6 * step + 0.1 * step)
         #expect(first != next, "the next step should move on")
+    }
+
+    @Test func celsSpinKeepsMovingWithinAStep() throws {
+        // The spin's clock is not stepped: with the spin running, two moments
+        // in one step are the same pose turned a little further, so a stepped
+        // theme's orb turns smoothly while its boops hold.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
+        let step = 1 / (try #require(OrbTheme.cel.stepRate))
+        var clock = OrbClock(stepRate: OrbTheme.cel.stepRate)
+        var wall = 800_000_000.0
+        renderer.marks = [Self.waitingMark(at: wall)]
+        func frame(_ elapsed: Double) throws -> [UInt8] {
+            wall += 0.03
+            clock.tick(elapsed: elapsed, wall: { wall })
+            return try Self.bytes(renderer: renderer, clock: clock)
+        }
+        let first = try frame(5 * step + 0.1 * step)
+        let second = try frame(5 * step + 0.9 * step)
+        #expect(first != second, "the spin should move on within a step")
     }
 
     @Test func themesSwitchAtRuntime() throws {
