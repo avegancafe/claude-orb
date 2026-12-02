@@ -219,12 +219,13 @@ final class OrbView: MTKView, MTKViewDelegate {
     override func mouseDragged(with event: NSEvent) {
         guard let window, let start = mouseDownLocation else { return }
         let now = NSEvent.mouseLocation
-        if let started = gesture.moved(to: now, command: event.modifierFlags.contains(.command)) {
-            clickRipple.dragged()
-            if started == .turn {
-                spin.begin(at: orbPoint(mouseDownInView), time: CACurrentMediaTime() - startTime)
-            }
+        if gesture.moved(to: now, command: event.modifierFlags.contains(.command)) == .turn {
+            spin.begin(at: orbPoint(mouseDownInView), time: CACurrentMediaTime() - startTime)
         }
+        // Once the pointer is past a click's wobble the press is a drag: no
+        // rock when the button comes up. Before that the ripple keeps its
+        // press, so a mouse click that shifted a few points still boops.
+        if gesture.drag != nil, !gesture.isStillAClick { clickRipple.dragged() }
         switch gesture.drag {
         case .turn:
             // The window doesn't move while turning, so view points are steady.

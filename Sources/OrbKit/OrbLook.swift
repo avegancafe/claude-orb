@@ -504,7 +504,11 @@ public enum OrbLook {
     /// How wide the ring is, in radians.
     public static let footRingWidth: Float = 0.08
     /// The highest a wave is drawn, as a fraction of the core radius; taller
-    /// ones are softly flattened.
+    /// ones are softly flattened. One click's crater reaches about 0.14 raw,
+    /// so a click on its own fills this budget and one landing on top of a
+    /// wobble can only add the headroom left. Raising it fixes that, but it
+    /// also moves `jellyInnerSurface` (Jelly's chunks have to shrink with
+    /// it) and Cel's ink threshold steps, so it waits for that look work.
     public static let waveMaxHeight: Float = 0.06
     /// After a gap longer than this (seconds: a sleep, the orb hidden), the
     /// fluid starts again at rest instead of catching up.
@@ -578,6 +582,12 @@ public enum OrbLook {
     /// How far round a mark's anchor raindrops and clicks don't push, in
     /// radians: they move only the bare surface, never a tower or valley.
     public static let markClearance: Float = 0.36
+    /// How much wider than `markClearance` a push's falloff reaches, as a
+    /// multiple of it: inside that ring a push is weakened towards nothing,
+    /// so a click right beside a tower lands softer than one on open
+    /// surface. A wide ring here swallows clicks that only come near a
+    /// tower, which with a few sessions up is much of the ball.
+    public static let markClearanceFade: Float = 1.15
 
     // MARK: Anticipation (the fluid bristling while a session waits)
 
@@ -751,9 +761,12 @@ public enum OrbLook {
 public enum OrbGeometry {
     /// Fraction of the view's half-width that the farthest tower tip reaches.
     public static let viewFill: Float = 0.94
-    /// How far out from the core the clickable disc reaches, in core radii.
-    /// Towers are thin, so they pass clicks through.
-    public static let hitMargin: Float = 0.04
+    /// How far out from the core the clickable disc reaches, in core radii:
+    /// the whole of `surfaceReach`, so every pixel of the ball the user can
+    /// see catches the click. Short of it, a click on the ball's swell — the
+    /// rim that moves most — fell through to whatever was behind: no rock,
+    /// no wiggle, nothing. Towers are thin, so they pass clicks through.
+    public static var hitMargin: Float { surfaceReach }
 
     /// The farthest anything drawn can get from the centre, in object units
     /// (the core sphere has radius 1): the tallest tower (fully stretched by
@@ -765,11 +778,17 @@ public enum OrbGeometry {
     /// changes.
     public static var maxRadius: Float {
         let tower = OrbLook.towerHeightLimit(stretch: OrbLook.waitingStretch) + OrbLook.valleyMaxHeight
-        let spike = (OrbTheme.all.map(\.bristle.height).max() ?? 0) * OrbLook.anticipationMaxLevel
-        let surface = max(OrbLook.waveMaxHeight, OrbLook.dropletMaxHeight) + spike
         let outline = OrbTheme.all.map(\.outlineWidth).max() ?? 0
-        return 1 + tower + surface + OrbLook.dropletMaxOffset + outline
+        return 1 + tower + surfaceReach + OrbLook.dropletMaxOffset + outline
     }
+
+    /// How far the ball's own surface is drawn past the core, in core radii:
+    /// the widest swell of either fluid (a wave, or the droplet's wobble)
+    /// topped by the tallest spike of any theme.
+    static let surfaceReach: Float = {
+        let spike = (OrbTheme.all.map(\.bristle.height).max() ?? 0) * OrbLook.anticipationMaxLevel
+        return max(OrbLook.waveMaxHeight, OrbLook.dropletMaxHeight) + spike
+    }()
 
     /// Normalized-device units per object unit.
     public static var projectionScale: Float { viewFill / maxRadius }

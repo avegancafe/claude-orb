@@ -373,6 +373,20 @@ final class OrbDroplet {
         }
     }
 
+    /// The surface's speed at every grid point: Y · ȧ. A push needs it to
+    /// force the surface along rather than add to what it's already doing.
+    func speeds(into out: inout [Float]) {
+        let n = basis.pointCount, m = basis.modeCount
+        basis.values.withUnsafeBufferPointer { y in
+            velocity.withUnsafeBufferPointer { v in
+                out.withUnsafeMutableBufferPointer { s in
+                    cblas_sgemv(CblasRowMajor, CblasNoTrans, Int32(n), Int32(m), 1, y.baseAddress!, Int32(m),
+                                v.baseAddress!, 1, 0, s.baseAddress!, 1)
+                }
+            }
+        }
+    }
+
     /// The body's offset as drawn (object space): softly limited to
     /// `dropletMaxOffset`, so the drop never jitters out of its window.
     var bodyOffset: SIMD3<Float> {
@@ -531,7 +545,11 @@ extension OrbLook {
     /// How far a droplet's surface may rise or sink (core radii), softly
     /// (the wave grid's is `waveMaxHeight`): a squash of the whole drop
     /// only reads at the silhouette, so it needs more room than a ripple.
-    public static let dropletMaxHeight: Float = 0.14
+    /// One click's dent reaches about 0.18 raw, so the budget sits above
+    /// that: a click landing while the last one is still ringing has room to
+    /// show. Short of it (0.14), one click filled the drop on its own and the
+    /// next one read as nothing.
+    public static let dropletMaxHeight: Float = 0.22
     /// How far the body may jitter from the middle (core radii), softly.
     public static let dropletMaxOffset: Float = 0.06
     /// The surface's mean speed (core radii per second, rms over the
