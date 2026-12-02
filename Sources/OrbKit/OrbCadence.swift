@@ -1,8 +1,15 @@
 /// How often a stepped theme (Cel) poses, from moment to moment, the way
 /// hand-drawn animation mixes them: on ones for fast action, where twos would
-/// strobe (a fling, a click's impact, a tower snapping back or yanked); on
+/// strobe (a fling, a click's crater, a tower snapping back or yanked); on
 /// twos for ordinary motion; and on threes once everything has been calm a
 /// while, for the idle drift.
+///
+/// What decides it is the orb's own movement: how far the surface is
+/// travelling per second (`OrbFluid.fastestSpeed`), not a proxy for it. A
+/// point of the surface crossing more than `fastMove` core radii a second
+/// takes ones — at 24 fps that is the point jumping `fastMove / 24` of the
+/// ball between frames, which is where twos would strobe — and ordinary
+/// motion holds on twos, which is what makes a boop read as animation.
 ///
 /// The switch has hysteresis, so it doesn't flicker between cadences: fast
 /// action has to drop below a lower bar than the one it rose above, and ones
@@ -18,20 +25,17 @@ public struct OrbCadence: Equatable, Sendable {
         public var onesRate: Double = OrbLook.celOnesRate
         public var twosRate: Double = OrbLook.animationStepRate
         public var threesRate: Double = OrbLook.celThreesRate
-        /// The user's turn (radians per second): over `fastSpin` goes to
-        /// ones, and stays there until it drops under `fastSpinExit`.
-        public var fastSpin: Float = OrbLook.celFastSpin
-        public var fastSpinExit: Float = OrbLook.celFastSpinExit
-        /// The fastest tower (core radii per second), the same way.
-        public var fastTower: Float = OrbLook.celFastTower
-        public var fastTowerExit: Float = OrbLook.celFastTowerExit
+        /// How fast the orb's surface may move (core radii per second):
+        /// over `fastMove` goes to ones, and stays there until it drops
+        /// under `fastMoveExit`.
+        public var fastMove: Float = OrbLook.celFastMove
+        public var fastMoveExit: Float = OrbLook.celFastMoveExit
         /// How long an impact (a click's rock, a tower's wiggle) keeps ones.
         public var burst: Double = OrbLook.celBurst
         /// Ones hold at least this long once begun.
         public var minOnes: Double = OrbLook.celMinOnes
-        /// Below these, nothing counts as moving (bar the automatic spin).
-        public var calmSpin: Float = OrbLook.celCalmSpin
-        public var calmTower: Float = OrbLook.celCalmTower
+        /// Below this, nothing counts as moving (bar the automatic spin).
+        public var calmMove: Float = OrbLook.celCalmMove
         /// Seconds of calm before twos ease to threes.
         public var idleAfter: Double = OrbLook.celIdleAfter
 
@@ -64,16 +68,14 @@ public struct OrbCadence: Equatable, Sendable {
         lastActive = now
     }
 
-    /// Picks the cadence at `now` (seconds, any monotonic clock) from how
-    /// fast the user is turning the orb and its fastest tower is moving, and
-    /// whether a drag is under way. Returns the poses per second to step at.
+    /// Picks the cadence at `now` (seconds, any monotonic clock) from how far
+    /// the orb's surface is moving (core radii per second) and whether a drag
+    /// is under way. Returns the poses per second to step at.
     @discardableResult
-    public mutating func update(now: Double, spinSpeed: Float, towerSpeed: Float, dragging: Bool = false) -> Double {
+    public mutating func update(now: Double, moved: Float, dragging: Bool = false) -> Double {
         let ones = mode == .ones
-        let fast = now < burstUntil
-            || spinSpeed > (ones ? style.fastSpinExit : style.fastSpin)
-            || towerSpeed > (ones ? style.fastTowerExit : style.fastTower)
-        if dragging || fast || spinSpeed > style.calmSpin || towerSpeed > style.calmTower {
+        let fast = now < burstUntil || moved > (ones ? style.fastMoveExit : style.fastMove)
+        if dragging || fast || moved > style.calmMove {
             lastActive = now
         }
         if fast {

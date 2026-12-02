@@ -642,6 +642,17 @@ public final class OrbFluid {
         syncedSpeedRevision = droplet.revision
     }
     private var syncedSpeedRevision = -1
+
+    /// The fastest the surface is moving anywhere, in core radii per second:
+    /// what `OrbCadence` reads to tell a fast action (ones, where twos would
+    /// strobe) from ordinary motion (twos). A droplet reads its modes'
+    /// surface speed directly; the wave grid, its speed field.
+    public var fastestSpeed: Float {
+        if let droplet { return droplet.fastestSpeed() }
+        var fastest: Float = 0
+        for v in speed { fastest = max(fastest, abs(v)) }
+        return fastest
+    }
     private var syncedRevision = -1
 
     /// A new model starts from rest: flat, still, the body in the middle.

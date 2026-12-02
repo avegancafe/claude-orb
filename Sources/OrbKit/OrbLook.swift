@@ -690,23 +690,22 @@ public enum OrbLook {
     /// Poses per second on ones and on threes (twos is `animationStepRate`).
     public static let celOnesRate: Double = 24
     public static let celThreesRate: Double = 8
-    /// The user's turn, in radians per second, that goes to ones (a pose of
-    /// twos would jump about 7°), and the lower one it must drop under to
-    /// leave them.
-    public static let celFastSpin: Float = 1.5
-    public static let celFastSpinExit: Float = 0.8
-    /// The fastest tower, in core radii per second, the same way: a
-    /// snap-back or a question's yank, not an ordinary bob.
-    public static let celFastTower: Float = 1.5
-    public static let celFastTowerExit: Float = 0.8
+    /// How fast the orb's own surface may move, in core radii per second,
+    /// before a pose of twos would strobe and ones take over — and the lower
+    /// one it must drop under to leave them. It's read off the surface
+    /// itself (`OrbFluid.fastestSpeed`: the fluid's speed, its fastest
+    /// tower, the hand's turn), so the cadence follows the actual movement
+    /// rather than a proxy for it: at 24 fps, 1.5 is a point of the surface
+    /// crossing about a sixteenth of the ball between frames.
+    public static let celFastMove: Float = 1.5
+    public static let celFastMoveExit: Float = 0.8
     /// How long a click's rock or a tower's wiggle keeps ones, and the
     /// least ones last once begun, in seconds.
     public static let celBurst: Double = 0.35
     public static let celMinOnes: Double = 0.25
-    /// Below these (radians per second; core radii per second) nothing
-    /// counts as moving, bar the automatic spin...
-    public static let celCalmSpin: Float = 0.05
-    public static let celCalmTower: Float = 0.05
+    /// Below this (core radii per second) nothing counts as moving, bar the
+    /// automatic spin...
+    public static let celCalmMove: Float = 0.05
     /// ...and after this many calm seconds, twos ease to threes.
     public static let celIdleAfter: Double = 4
     /// Cel: frame rate the view ticks at, two frames per pose. Frames that

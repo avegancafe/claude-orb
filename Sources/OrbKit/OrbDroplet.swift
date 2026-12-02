@@ -387,6 +387,28 @@ final class OrbDroplet {
         }
     }
 
+    /// The fastest the surface is moving anywhere, in core radii per second,
+    /// read off every `stride`-th grid point (the mesh is even, so a sample
+    /// sees the whole drop). The cadence reads it to tell a fast action —
+    /// a crater's peak speed, a snap-back — from ordinary motion.
+    func fastestSpeed(stride: Int = 16) -> Float {
+        let n = basis.pointCount, m = basis.modeCount
+        var fastest: Float = 0
+        basis.values.withUnsafeBufferPointer { y in
+            velocity.withUnsafeBufferPointer { v in
+                var i = 0
+                while i < n {
+                    let row = y.baseAddress! + i * m
+                    var sum: Float = 0
+                    for k in 0..<m { sum += row[k] * v[k] }
+                    fastest = max(fastest, abs(sum))
+                    i += stride
+                }
+            }
+        }
+        return fastest
+    }
+
     /// The body's offset as drawn (object space): softly limited to
     /// `dropletMaxOffset`, so the drop never jitters out of its window.
     var bodyOffset: SIMD3<Float> {

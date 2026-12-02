@@ -278,6 +278,37 @@ struct ClickBurstTests {
         #expect(under > -0.01, "\(model): the tower's ground moved, \(under)")
     }
 
+    /// A click's crater drives the surface at the push's own strength, and
+    /// that is what the cadence reads: a boop that holds on twos, a force
+    /// click fast enough for ones.
+    @Test(arguments: [FluidModel.waves, FluidModel.droplet])
+    func aClicksCraterMovesTheSurfaceFastest(model: FluidModel) {
+        let still = Self.fluid(model)
+        still.advance(to: 0, marks: [])
+        #expect(still.fastestSpeed == 0, "a fluid at rest isn't moving")
+        let fluid = Self.fluid(model)
+        fluid.advance(to: 0, marks: [])
+        fluid.poke(ClickRipple.Impulse(direction: [0, 0, 1], share: OrbLook.clickMouseShare))
+        var most: Float = 0
+        for k in 1...6 {
+            fluid.advance(to: Double(k) * 0.05, marks: [])
+            most = max(most, fluid.fastestSpeed)
+        }
+        let push = OrbLook.clickStrength * OrbLook.clickMouseShare
+        #expect(most > 0.5 * push, "\(model): a click should drive the surface at its push, \(most) of \(push)")
+        // A force click is faster still: over the cadence's bar for ones,
+        // where a mouse click's crater holds on twos.
+        let force = Self.fluid(model)
+        force.advance(to: 0, marks: [])
+        force.poke(ClickRipple.Impulse(direction: [0, 0, 1], share: ClickRipple.share(pressure: 1, stage: 2)))
+        var fastest: Float = 0
+        for k in 1...6 {
+            force.advance(to: Double(k) * 0.05, marks: [])
+            fastest = max(fastest, force.fastestSpeed)
+        }
+        #expect(fastest > OrbLook.celFastMove, "\(model): a force click should go to ones, \(fastest)")
+    }
+
     @Test(arguments: OrbTheme.all)
     func onlyJellyWobblesItsWholeBody(theme: OrbTheme) {
         let fluid = Self.dry(theme)

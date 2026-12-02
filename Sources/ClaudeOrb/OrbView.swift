@@ -125,8 +125,14 @@ final class OrbView: MTKView, MTKViewDelegate {
         spin.advance(to: now - startTime)
         if theme.stepRate != nil {
             let towerSpeed = renderer.marks.map { abs(renderer.fluid.towerSpeed($0.sessionID)) }.max() ?? 0
-            clock.stepRate = cadence.update(
-                now: now, spinSpeed: spin.turnSpeed, towerSpeed: towerSpeed, dragging: spin.isDragging)
+            // How fast the orb's own surface is moving, wherever it moves
+            // fastest: the fluid itself, its fastest tower, and the hand's
+            // turn. The cadence steps on that, so a fast action — a crater,
+            // a snap-back, a fling — gets ones where twos would strobe, and
+            // ordinary motion holds on twos, which is what makes a boop read
+            // as animation rather than as a slower orb.
+            let moved = max(renderer.fluid.fastestSpeed, max(towerSpeed, spin.turnSpeed))
+            clock.stepRate = cadence.update(now: now, moved: moved, dragging: spin.isDragging)
         }
         let newStep = clock.tick(
             elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate },
