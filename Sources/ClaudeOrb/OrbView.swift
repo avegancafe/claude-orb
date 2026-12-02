@@ -43,6 +43,10 @@ final class OrbView: MTKView, MTKViewDelegate {
     }
     /// The drawable size the last pose was drawn at, to redraw on a resize.
     private var lastDrawnSize: CGSize = .zero
+    /// The spin's clock as last drawn. A stepped theme holds its pose within
+    /// a step, but its spin moves on through one, and that alone needs a
+    /// frame: the orb turns smoothly while the fluid steps.
+    private var lastDrawnSpin: Double = -.infinity
     /// Set when the marks change, so the next tick draws them.
     private var needsPose = true
     /// The click being pressed, if any: it drops a rock where it lands, as
@@ -138,10 +142,11 @@ final class OrbView: MTKView, MTKViewDelegate {
         renderer.fluid.setTurn(
             acceleration: SIMD3(alpha.x, alpha.y, alpha.z), towardViewer: SIMD3(viewer.x, viewer.y, viewer.z))
         // On twos: a tick inside the same step would draw the same pose again,
-        // so it skips the GPU and the last frame stays on screen. A continuous
-        // theme gets a new pose every tick.
+        // so it skips the GPU and the last frame stays on screen — unless the
+        // spin has moved, which it does every tick, so a stepped theme still
+        // turns smoothly. A continuous theme gets a new pose every tick.
         let size = drawableSize
-        guard newStep || needsPose || size != lastDrawnSize else { return }
+        guard newStep || needsPose || size != lastDrawnSize || clock.spinTime != lastDrawnSpin else { return }
         guard
             let pass = currentRenderPassDescriptor,
             let drawable = currentDrawable,
@@ -149,6 +154,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         else { return }
         needsPose = false
         lastDrawnSize = size
+        lastDrawnSpin = clock.spinTime
         renderer.encode(
             into: commandBuffer, pass: pass,
             time: clock.time,
