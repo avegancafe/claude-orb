@@ -57,6 +57,27 @@ struct TowerClickTests {
         #expect(Self.hit(CGPoint(x: tip.x, y: tip.y + 40), [mark]) == nil)
     }
 
+    // MARK: The clickable disc
+
+    @Test func theClickableDiscCoversTheWholeDrawnBall() throws {
+        // The ball's own surface swells past the core (a wave, or the
+        // droplet's wobble) and can bristle into spikes. A click on that
+        // swell is a click on the ball, so it has to land — on the rim —
+        // rather than falling through to whatever is behind the orb.
+        let pointsPerUnit = Double(min(Self.view.width, Self.view.height)) / 2 * Double(OrbGeometry.projectionScale)
+        let middle = CGPoint(x: Self.view.width / 2, y: Self.view.height / 2)
+        let swell = CGFloat(1 + OrbGeometry.surfaceReach) * pointsPerUnit
+        let onTheSwell = CGPoint(x: middle.x + swell * 0.999, y: middle.y)
+        #expect(OrbGeometry.isOnBall(onTheSwell, viewSize: Self.view), "the swell at the rim is the ball")
+        let direction = try #require(OrbGeometry.surfaceDirection(at: onTheSwell, spinTime: 0, viewSize: Self.view))
+        let world = OrbRenderer.modelMatrix(spinTime: 0) * SIMD4<Float>(direction, 0)
+        #expect(abs(world.z) < 0.01, "past the core's silhouette the click lands on the rim: \(world)")
+        // Past the disc there's no ball at all: nothing to hit.
+        let past = CGPoint(x: middle.x + swell * 1.01, y: middle.y)
+        #expect(!OrbGeometry.isOnBall(past, viewSize: Self.view))
+        #expect(OrbGeometry.surfaceDirection(at: past, spinTime: 0, viewSize: Self.view) == nil)
+    }
+
     @Test func aTowerBehindTheBallCantBeClicked() {
         let mark = Self.mark(facing: [0, 0, -1])
         #expect(Self.hit(CGPoint(x: Self.view.width / 2, y: Self.view.height / 2), [mark]) == nil)

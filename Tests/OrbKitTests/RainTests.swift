@@ -74,14 +74,33 @@ struct RainTests {
     }
 
     @Test func aClickMovesOnlyTheBareSurface() {
-        // Right on a tower: no push at all. Just beside it: only the faint
-        // edge of the push, out past the tower's clearance.
+        // Right on a tower's ground: the push slides out to the clearance's
+        // edge, so it lands beside the tower — the click never does nothing
+        // at all — and the tower's own ground stays where it was.
         let mark = FluidTests.mark(.done, ended: false, anchor: [0, 0, 1])
         let away = simd_normalize(SIMD3<Float>(1, 0, 0.2))
         let full = Self.clickEnergy(1, at: away)
-        #expect(Self.clickEnergy(1, at: [0, 0, 1], marks: [mark]) == 0)
+        let onTheTower = Self.clickEnergy(1, at: [0, 0, 1], marks: [mark])
+        #expect(onTheTower > full * 0.02, "a click on a tower's ground still pokes beside it: \(onTheTower)")
+        #expect(onTheTower < full * 0.7, "and softer than open surface: \(onTheTower) of \(full)")
+        // Its ground itself stays put: the push never lands inside the
+        // clearance.
+        let ground = FluidTests.fluid()
+        ground.advance(to: 0, marks: [mark])
+        ground.poke(ClickRipple.Impulse(direction: [0, 0, 1], share: 1))
+        let atAnchor = ground.points.indices.filter { ground.points[$0].z > cos(0.06) }
+        #expect(!atAnchor.isEmpty)
+        var most: Float = 0
+        for t in stride(from: 0.05, through: 0.15, by: 0.05) {
+            ground.advance(to: t, marks: [mark])
+            most = min(most, atAnchor.reduce(Float(0)) { $0 + ground.height[$1] } / Float(atAnchor.count))
+        }
+        #expect(most > -0.01, "the tower's ground moved: \(most)")
+        // Just beside it: a real ripple, softened by the fade, not a whisper.
         let beside = simd_normalize(SIMD3<Float>(0.2, 0, 1))
-        #expect(Self.clickEnergy(1, at: beside, marks: [mark]) < full * 1e-3)
+        let besideEnergy = Self.clickEnergy(1, at: beside, marks: [mark])
+        #expect(besideEnergy > full * 0.05, "beside the tower: \(besideEnergy) of \(full)")
+        #expect(besideEnergy < full, "and still softer than open surface")
         // Well away from it, the full ripple.
         #expect(Self.clickEnergy(1, at: away, marks: [mark]) > full * 0.9)
     }

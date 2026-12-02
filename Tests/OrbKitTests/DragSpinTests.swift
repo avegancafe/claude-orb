@@ -110,9 +110,50 @@ struct DragSpinTests {
         var g = OrbGesture()
         g.down(at: .zero, tower: nil, onBall: true)
         #expect(g.moved(to: CGPoint(x: 1, y: 1), command: false) == nil, "under the threshold, still a click")
-        #expect(g.moved(to: CGPoint(x: 10, y: 0), command: false) == .turn)
-        #expect(g.moved(to: CGPoint(x: 20, y: 0), command: true) == nil, "decided once")
+        #expect(g.moved(to: CGPoint(x: 20, y: 0), command: false) == .turn)
+        #expect(g.moved(to: CGPoint(x: 40, y: 0), command: true) == nil, "decided once")
         #expect(g.drag == .turn)
+        #expect(g.up() == .turned)
+    }
+
+    /// A mouse shifts a few points between press and release: that wobble is
+    /// a click, so it drops a rock, not a tiny turn.
+    @Test func aClickThatWobblesAFewPointsIsStillAClick() {
+        var g = OrbGesture()
+        g.down(at: .zero, tower: nil, onBall: true)
+        #expect(g.moved(to: CGPoint(x: 2, y: 0), command: false) == nil, "under the drag threshold")
+        #expect(g.moved(to: CGPoint(x: 4, y: 3), command: false) == .turn, "5 points of wobble starts a turn")
+        #expect(g.isStillAClick, "but the pointer never went past the slop")
+        #expect(g.up() == .rock)
+    }
+
+    /// The same wobble on a tower wiggles it instead of turning the orb.
+    @Test func aWobbleOnATowerStillWigglesIt() {
+        let spot = TowerSpot(sessionID: "s", sideways: [1, 0, 0])
+        var g = OrbGesture()
+        g.down(at: .zero, tower: spot, onBall: true)
+        _ = g.moved(to: CGPoint(x: 5, y: 0), command: false)
+        #expect(g.up() == .wiggle(spot))
+    }
+
+    @Test func aDragPastTheWobbleIsNotAClick() {
+        var g = OrbGesture()
+        g.down(at: .zero, tower: nil, onBall: true)
+        #expect(g.moved(to: CGPoint(x: 5, y: 0), command: false) == .turn, "the turn starts at once")
+        #expect(g.isStillAClick)
+        _ = g.moved(to: CGPoint(x: 40, y: 0), command: false)
+        #expect(!g.isStillAClick)
+        #expect(g.up() == .turned)
+    }
+
+    /// Out past the slop and back again is a drag, not a wobble: the wobble
+    /// is how far the pointer ever got, not where it ended.
+    @Test func aDragThatComesBackIsStillADrag() {
+        var g = OrbGesture()
+        g.down(at: .zero, tower: nil, onBall: true)
+        _ = g.moved(to: CGPoint(x: 60, y: 0), command: false)
+        _ = g.moved(to: CGPoint(x: 4, y: 0), command: false)
+        #expect(!g.isStillAClick)
         #expect(g.up() == .turned)
     }
 
@@ -136,7 +177,7 @@ struct DragSpinTests {
         #expect(g.up() == .wiggle(spot))
         // A drag that starts on a tower turns the orb; no wiggle.
         g.down(at: .zero, tower: spot, onBall: true)
-        _ = g.moved(to: CGPoint(x: 9, y: 0), command: false)
+        _ = g.moved(to: CGPoint(x: 20, y: 0), command: false)
         #expect(g.up() == .turned)
         // Off the ball and off every tower: nothing.
         g.down(at: .zero, tower: nil, onBall: false)

@@ -240,7 +240,8 @@ struct MarkRenderTests {
         #expect(atAnchor > 4, "the mark barely changed its anchor: \(atAnchor)")
         // The far edge of the ball is well outside the tower and valley:
         // untouched (the fluid starts at rest, so there are no waves yet).
-        let r = Int(OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.8)
+        let core = Double(size) / 2 * Double(OrbGeometry.projectionScale)
+        let r = Int(core * 0.8)
         let away = Self.patchDifference(plain, marked, centre: (c - r, c), radius: 4)
         #expect(away < 1, "the mark changed pixels far from its anchor: \(away)")
         #expect(atAnchor > 10 * away)

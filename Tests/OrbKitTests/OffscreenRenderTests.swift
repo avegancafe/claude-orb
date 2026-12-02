@@ -162,16 +162,20 @@ struct OffscreenRenderTests {
 
     @Test(arguments: [0.0, 2.0])
     func celInteriorLinesThinOutAsTheThresholdRises(time: Double) throws {
-        // Raising the threshold strictly removes interior ink, and never
-        // touches the outer outline: the silhouette and its first pixels stay.
+        // Raising the threshold never adds interior ink, and the highest
+        // threshold leaves fewer lines than none at all: the silhouette and
+        // its first pixels stay put either way. Two steps can tie, where the
+        // edges' depths already cluster — the surface's height budget moves
+        // the drawn ball's size, and with it which steps tie.
         let thresholds: [Float] = [0.0, 0.15, 0.4, 10]
         let renders = try thresholds.map { t in
             try Self.render(size: 256, time: time, marks: Self.towers(at: time), theme: Self.cel { $0.interiorLineThreshold = t })
         }
         let counts = renders.map { Self.interiorInk($0.pixel, size: $0.size) }
         for i in 1..<counts.count {
-            #expect(counts[i] < counts[i - 1], "threshold \(thresholds[i]) left \(counts[i]) ink pixels, \(thresholds[i - 1]) left \(counts[i - 1])")
+            #expect(counts[i] <= counts[i - 1], "threshold \(thresholds[i]) left \(counts[i]) ink pixels, \(thresholds[i - 1]) left \(counts[i - 1])")
         }
+        #expect(counts.last! < counts[0], "the highest threshold left \(counts.last!) ink pixels, no threshold left \(counts[0])")
         let size = renders[0].size
         for render in renders.dropFirst() {
             for y in 0..<size {
@@ -274,18 +278,19 @@ struct OffscreenRenderTests {
     }
 
     @Test func celPosesHoldForAWholeStep() throws {
-        // On twos: two moments inside one step render the very same pose,
-        // and the next step renders a different one. A waiting session's
-        // rattling tower is on, so the fluid's clock is stepped too.
+        // On twos: two moments inside one step render the very same pose
+        // while the spin is held (a drag holds it), and the next step renders
+        // a different one. A waiting session's rattling tower is on, so the
+        // fluid's clock is stepped too.
         let device = try #require(MTLCreateSystemDefaultDevice())
         let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
         let step = 1 / (try #require(OrbTheme.cel.stepRate))
         var clock = OrbClock(stepRate: OrbTheme.cel.stepRate)
         var wall = 800_000_000.0
         renderer.marks = [Self.waitingMark(at: wall)]
-        func frame(_ elapsed: Double) throws -> [UInt8] {
+        func frame(_ elapsed: Double, spinRate: Double = 0) throws -> [UInt8] {
             wall += 0.03  // the wall clock moves on every frame; only a new step reads it
-            clock.tick(elapsed: elapsed, wall: { wall })
+            clock.tick(elapsed: elapsed, wall: { wall }, spinRate: spinRate)
             return try Self.bytes(renderer: renderer, clock: clock)
         }
         let first = try frame(5 * step + 0.1 * step)
@@ -293,6 +298,26 @@ struct OffscreenRenderTests {
         #expect(first == second, "two moments in one step drew different frames")
         let next = try frame(6 * step + 0.1 * step)
         #expect(first != next, "the next step should move on")
+    }
+
+    @Test func celsSpinKeepsMovingWithinAStep() throws {
+        // The spin's clock is not stepped: with the spin running, two moments
+        // in one step are the same pose turned a little further, so a stepped
+        // theme's orb turns smoothly while its boops hold.
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try OrbRenderer(device: device, colorPixelFormat: .bgra8Unorm, theme: .cel)
+        let step = 1 / (try #require(OrbTheme.cel.stepRate))
+        var clock = OrbClock(stepRate: OrbTheme.cel.stepRate)
+        var wall = 800_000_000.0
+        renderer.marks = [Self.waitingMark(at: wall)]
+        func frame(_ elapsed: Double) throws -> [UInt8] {
+            wall += 0.03
+            clock.tick(elapsed: elapsed, wall: { wall })
+            return try Self.bytes(renderer: renderer, clock: clock)
+        }
+        let first = try frame(5 * step + 0.1 * step)
+        let second = try frame(5 * step + 0.9 * step)
+        #expect(first != second, "the spin should move on within a step")
     }
 
     @Test func themesSwitchAtRuntime() throws {
@@ -384,16 +409,17 @@ struct OffscreenRenderTests {
 
     @Test(arguments: OrbTheme.all, sampleTimes)
     func orbFillsAboutTheExpectedDisc(theme: OrbTheme, time: Double) throws {
-        // A point just inside the clickable disc is always on the ball, so the
-        // hit-test never lets a click through the solid core. A see-through
-        // body is drawn there too, just not opaque: the hit-test is the disc,
-        // not the alpha, so it still catches the click.
+        // A ring just inside the core is always on the ball: the hit-test
+        // takes the core's disc and, past it, the ball's own swell, so a
+        // click on the ball the user sees never falls through it. A
+        // see-through body is drawn there too, just not opaque: the hit-test
+        // is the disc, not the alpha, so it still catches the click.
         let (pixel, size) = try Self.render(size: 256, time: time, theme: theme)
-        let r = OrbGeometry.hitRadius(viewSide: CGFloat(size)) * 0.9
+        let core = CGFloat(size) / 2 * CGFloat(OrbGeometry.projectionScale)
         let c = Double(size) / 2
         for k in 0..<16 {
             let angle = Double(k) * .pi / 8
-            let x = Int(c + Double(r) * cos(angle)), y = Int(c + Double(r) * sin(angle))
+            let x = Int(c + Double(core * 0.9) * cos(angle)), y = Int(c + Double(core * 0.9) * sin(angle))
             let a = pixel(x, y).a
             #expect(theme.isTranslucent ? a > 0 : a == 255, "(\(x), \(y)) should be on the ball at t=\(time), alpha \(a)")
         }

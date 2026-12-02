@@ -43,6 +43,10 @@ final class OrbView: MTKView, MTKViewDelegate {
     }
     /// The drawable size the last pose was drawn at, to redraw on a resize.
     private var lastDrawnSize: CGSize = .zero
+    /// The spin's clock as last drawn. A stepped theme holds its pose within
+    /// a step, but its spin moves on through one, and that alone needs a
+    /// frame: the orb turns smoothly while the fluid steps.
+    private var lastDrawnSpin: Double = -.infinity
     /// Set when the marks change, so the next tick draws them.
     private var needsPose = true
     /// The click being pressed, if any: it drops a rock where it lands, as
@@ -121,8 +125,14 @@ final class OrbView: MTKView, MTKViewDelegate {
         spin.advance(to: now - startTime)
         if theme.stepRate != nil {
             let towerSpeed = renderer.marks.map { abs(renderer.fluid.towerSpeed($0.sessionID)) }.max() ?? 0
-            clock.stepRate = cadence.update(
-                now: now, spinSpeed: spin.turnSpeed, towerSpeed: towerSpeed, dragging: spin.isDragging)
+            // How fast the orb's own surface is moving, wherever it moves
+            // fastest: the fluid itself, its fastest tower, and the hand's
+            // turn. The cadence steps on that, so a fast action — a crater,
+            // a snap-back, a fling — gets ones where twos would strobe, and
+            // ordinary motion holds on twos, which is what makes a boop read
+            // as animation rather than as a slower orb.
+            let moved = max(renderer.fluid.fastestSpeed, max(towerSpeed, spin.turnSpeed))
+            clock.stepRate = cadence.update(now: now, moved: moved, dragging: spin.isDragging)
         }
         let newStep = clock.tick(
             elapsed: now - startTime, wall: { Date().timeIntervalSinceReferenceDate },
@@ -138,10 +148,11 @@ final class OrbView: MTKView, MTKViewDelegate {
         renderer.fluid.setTurn(
             acceleration: SIMD3(alpha.x, alpha.y, alpha.z), towardViewer: SIMD3(viewer.x, viewer.y, viewer.z))
         // On twos: a tick inside the same step would draw the same pose again,
-        // so it skips the GPU and the last frame stays on screen. A continuous
-        // theme gets a new pose every tick.
+        // so it skips the GPU and the last frame stays on screen — unless the
+        // spin has moved, which it does every tick, so a stepped theme still
+        // turns smoothly. A continuous theme gets a new pose every tick.
         let size = drawableSize
-        guard newStep || needsPose || size != lastDrawnSize else { return }
+        guard newStep || needsPose || size != lastDrawnSize || clock.spinTime != lastDrawnSpin else { return }
         guard
             let pass = currentRenderPassDescriptor,
             let drawable = currentDrawable,
@@ -149,6 +160,7 @@ final class OrbView: MTKView, MTKViewDelegate {
         else { return }
         needsPose = false
         lastDrawnSize = size
+        lastDrawnSpin = clock.spinTime
         renderer.encode(
             into: commandBuffer, pass: pass,
             time: clock.time,
@@ -219,12 +231,13 @@ final class OrbView: MTKView, MTKViewDelegate {
     override func mouseDragged(with event: NSEvent) {
         guard let window, let start = mouseDownLocation else { return }
         let now = NSEvent.mouseLocation
-        if let started = gesture.moved(to: now, command: event.modifierFlags.contains(.command)) {
-            clickRipple.dragged()
-            if started == .turn {
-                spin.begin(at: orbPoint(mouseDownInView), time: CACurrentMediaTime() - startTime)
-            }
+        if gesture.moved(to: now, command: event.modifierFlags.contains(.command)) == .turn {
+            spin.begin(at: orbPoint(mouseDownInView), time: CACurrentMediaTime() - startTime)
         }
+        // Once the pointer is past a click's wobble the press is a drag: no
+        // rock when the button comes up. Before that the ripple keeps its
+        // press, so a mouse click that shifted a few points still boops.
+        if gesture.drag != nil, !gesture.isStillAClick { clickRipple.dragged() }
         switch gesture.drag {
         case .turn:
             // The window doesn't move while turning, so view points are steady.

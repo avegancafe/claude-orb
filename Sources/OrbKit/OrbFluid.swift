@@ -268,7 +268,7 @@ public final class OrbFluid {
                 let at = start + pulse.at
                 guard at > t - Double(dt) + 1e-9, at <= t + 1e-9 else { continue }
                 push(at: burst.impulse.direction, strength: strength * pulse.share,
-                     radius: OrbLook.clickRadius * size * pulse.radius)
+                     radius: OrbLook.clickRadius * size * pulse.radius, forcing: pulse.forcing)
             }
         }
         let last = Self.rockPulses(gap: motion.clickPulseGap).map(\.at).max() ?? 0
@@ -340,20 +340,26 @@ public final class OrbFluid {
         }
     }
 
-    /// A sharp downward push round `direction`: the surface's speed drops by
-    /// up to `strength` there, falling off over `radius`. Not round a mark:
-    /// drops and clicks move only the bare surface, and one landing within a
-    /// mark's clearance does nothing at all (a wide click's edge would
-    /// otherwise lap at the tower).
-    private func push(at direction: SIMD3<Float>, strength: Float, radius: Float) {
-        let centre = simd_normalize(direction)
+    /// A sharp push round `direction` in `strength`'s direction (negative is
+    /// upward): the surface's speed there changes by up to `strength`,
+    /// falling off over `radius`. A `forcing` push — a rock's crater — sets
+    /// the surface's speed to at least that, whatever it was doing: an
+    /// impulse into a surface that is already ringing cancels as often as it
+    /// adds, so a click landing while the last one's crater rebounds moved
+    /// nothing at all. `pushMaxSpeed` caps any one push either way. It moves
+    /// only the bare surface: a push aimed inside a mark's clearance slides
+    /// out to the clearance's edge, so a click beside a tower still pokes —
+    /// there, on the bare surface next to it — rather than doing nothing at
+    /// all, and the fade below keeps it off the mark's own ground.
+    private func push(at direction: SIMD3<Float>, strength: Float, radius: Float, forcing: Bool = false) {
         let reach = cos(min(3 * radius, .pi))
         let clear = OrbLook.markClearance
         let anchors = towers.values.map(\.mark.anchor)
+        let centre = Self.clearOfMarks(simd_normalize(direction), anchors: anchors, clearance: clear)
         // A narrow push (a raindrop) moves a whole droplet hardly at all;
         // it's boosted so it still jostles it (`dropletNarrowPushBoost`).
         let dropletBoost = max(1, pow(OrbLook.clickRadius / radius, OrbLook.dropletNarrowPushBoost))
-        if anchors.contains(where: { acos(min(max(simd_dot(centre, $0), -1), 1)) < clear }) { return }
+        if droplet != nil { syncDropletSpeeds() }
         for i in points.indices {
             let c = simd_dot(points[i], centre)
             guard c >= reach else { continue }
@@ -361,17 +367,29 @@ public final class OrbFluid {
             var weight = exp(-x * x)
             for anchor in anchors {
                 let a = acos(min(max(simd_dot(points[i], anchor), -1), 1))
-                weight *= Self.smoothstep(clear, clear * 1.4, a)
+                weight *= Self.smoothstep(clear, clear * OrbLook.markClearanceFade, a)
             }
-            // A droplet takes the same push into its modes (and caps its
-            // own speed).
+            if forcing {
+                // The impact itself forces the surface along: whatever it was
+                // doing, it moves in the push's direction at least this fast.
+                // Adding to a surface that is already ringing cancels as
+                // often as it adds, which is how a click came to do nothing
+                // at all on the wrong phase of the last one.
+                let target = -min(strength * weight, OrbLook.pushMaxSpeed)
+                if let droplet {
+                    let delta = target - speed[i]
+                    if delta * target > 0 { droplet.kick(point: i, by: delta * dropletBoost) }
+                    continue
+                }
+                speed[i] = target < 0 ? min(speed[i], target) : max(speed[i], target)
+                continue
+            }
+            // The rings an impact throws out, and raindrops, ride on top of
+            // what the surface is already doing, up to `pushMaxSpeed`.
             if let droplet {
                 droplet.kick(point: i, by: -strength * weight * dropletBoost)
                 continue
             }
-            // However many clicks pile up on one spot, the surface there never
-            // moves faster than `pushMaxSpeed` either way, so the waves stay
-            // in hand.
             let pushed = speed[i] - strength * weight
             speed[i] = strength >= 0
                 ? max(pushed, min(speed[i], -OrbLook.pushMaxSpeed))
@@ -382,6 +400,30 @@ public final class OrbFluid {
     static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
         let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
         return t * t * (3 - 2 * t)
+    }
+
+    /// `direction`, slid out of every anchor's `clearance` cone: the nearest
+    /// point on the cone's edge, along the great circle through the anchor
+    /// and the direction. An anchor it's already clear of leaves it alone.
+    /// Sliding clear of one can carry it into another, so a few passes.
+    static func clearOfMarks(_ direction: SIMD3<Float>, anchors: [SIMD3<Float>], clearance: Float) -> SIMD3<Float> {
+        var out = direction
+        for _ in 0..<3 {
+            var moved = false
+            for anchor in anchors {
+                guard acos(min(max(simd_dot(out, anchor), -1), 1)) < clearance else { continue }
+                let axis = simd_cross(anchor, out)
+                let sideways = simd_length_squared(axis) > 1e-12
+                    ? simd_normalize(axis)
+                    : simd_normalize(simd_cross(anchor, abs(anchor.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)))
+                // A hair past the edge, so it isn't read as inside it again.
+                let edge = clearance * 1.001
+                out = simd_normalize(anchor * cos(edge) + simd_cross(sideways, anchor) * sin(edge))
+                moved = true
+            }
+            if !moved { break }
+        }
+        return out
     }
 
     /// The user's turn of the orb: its angular acceleration and the direction
@@ -454,13 +496,19 @@ public final class OrbFluid {
         var at: Double
         var share: Float
         var radius: Float
+        /// Whether this push is the impact itself — the crater — rather
+        /// than the jet springing back out of it or one of the rings it
+        /// throws out. The crater forces the surface along; everything after
+        /// it rides on top of what the surface is already doing.
+        var forcing: Bool = false
     }
 
     /// A rock's pushes, in time order: the crater, the jet out of it, and
     /// the rest of the ring train `gap` apart.
     static func rockPulses(gap: Double) -> [RockPulse] {
-        var pulses = [RockPulse(at: 0, share: OrbLook.clickPulses[0], radius: 1),
-                      RockPulse(at: OrbLook.clickJetDelay, share: -OrbLook.clickJetShare, radius: OrbLook.clickJetRadius)]
+        var pulses = [RockPulse(at: 0, share: OrbLook.clickPulses[0], radius: 1, forcing: true),
+                      RockPulse(at: OrbLook.clickJetDelay, share: -OrbLook.clickJetShare,
+                                radius: OrbLook.clickJetRadius)]
         for (k, share) in OrbLook.clickPulses.enumerated().dropFirst() {
             pulses.append(RockPulse(at: Double(k) * gap, share: share, radius: 1))
         }
@@ -585,6 +633,26 @@ public final class OrbFluid {
         droplet.heights(into: &height)
         syncedRevision = droplet.revision
     }
+
+    /// The droplet's surface speeds, into `speed`, for a push to force the
+    /// surface along: only when the modes have moved since the last one.
+    private func syncDropletSpeeds() {
+        guard let droplet, droplet.revision != syncedSpeedRevision else { return }
+        droplet.speeds(into: &speed)
+        syncedSpeedRevision = droplet.revision
+    }
+    private var syncedSpeedRevision = -1
+
+    /// The fastest the surface is moving anywhere, in core radii per second:
+    /// what `OrbCadence` reads to tell a fast action (ones, where twos would
+    /// strobe) from ordinary motion (twos). A droplet reads its modes'
+    /// surface speed directly; the wave grid, its speed field.
+    public var fastestSpeed: Float {
+        if let droplet { return droplet.fastestSpeed() }
+        var fastest: Float = 0
+        for v in speed { fastest = max(fastest, abs(v)) }
+        return fastest
+    }
     private var syncedRevision = -1
 
     /// A new model starts from rest: flat, still, the body in the middle.
@@ -596,6 +664,7 @@ public final class OrbFluid {
         droplet = model == .droplet ? OrbDroplet(points: points, triangles: gridTriangles) : nil
         droplet?.idleJitter = idleJitter
         syncedRevision = -1
+        syncedSpeedRevision = -1
     }
 
     /// Starts again at rest at the next `advance`, whatever the time: for

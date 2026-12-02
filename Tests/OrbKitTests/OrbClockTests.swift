@@ -1,14 +1,15 @@
 import Testing
 @testable import OrbKit
 
-/// The animation clock: on twos for a stepped theme, every clock the renderer
-/// reads holds still within a step and moves on together at the next one; for
-/// a continuous theme it follows time exactly.
+/// The animation clock: on twos for a stepped theme, the pose's clocks hold
+/// still within a step and move on together at the next one, while the spin's
+/// clock keeps moving through it; for a continuous theme it follows time
+/// exactly.
 struct OrbClockTests {
     let rate = OrbTheme.cel.stepRate ?? 12
     var step: Double { 1 / rate }
 
-    @Test func holdsWithinAStepAndMovesOnTogether() {
+    @Test func holdsWithinAStepWhileTheSpinKeepsMoving() {
         var clock = OrbClock(stepRate: rate)
         var wall = 1_000.0
         let first = clock.tick(elapsed: 2.01, wall: { wall })
@@ -19,13 +20,27 @@ struct OrbClockTests {
         wall = 1_000.05
         let sameStep = clock.tick(elapsed: 2.01 + step * 1.5, wall: { wall })
         #expect(!sameStep)
-        #expect(clock.time == held.0 && clock.wallTime == held.1 && clock.spinTime == held.2)
+        // The pose holds...
+        #expect(clock.time == held.0 && clock.wallTime == held.1)
+        // ...while the spin runs on, so a stepped theme still turns smoothly.
+        #expect(abs(clock.spinTime - held.2 - step * 0.5) < 1e-9)
 
         let nextStep = clock.tick(elapsed: 2.01 + step * 2, wall: { wall })
         #expect(nextStep)
         #expect(clock.time > held.0)
         #expect(clock.wallTime == 1_000.05)
         #expect(clock.spinTime > held.2)
+    }
+
+    @Test func aHeldSpinClockHoldsWithIt() {
+        // While the user drags the orb, the spin's clock is held too: the
+        // drag's own motion is what's drawn, step by step.
+        var clock = OrbClock(stepRate: rate)
+        clock.tick(elapsed: 2, wall: { 0 })
+        clock.tick(elapsed: 2 + step * 1.5, wall: { 0 }, spinRate: 0)
+        #expect(clock.spinTime == 0)
+        clock.tick(elapsed: 2 + step * 2, wall: { 0 }, spinRate: 1)
+        #expect(clock.spinTime > 0)
     }
 
     @Test func timeLandsOnTheStepGrid() {

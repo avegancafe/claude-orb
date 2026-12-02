@@ -127,7 +127,10 @@ public struct TowerWiggles: Equatable, Sendable {
 
 extension OrbGeometry {
     /// The orb's own direction under `point` (view points, origin
-    /// bottom-left), on the core sphere's near side; nil off the core.
+    /// bottom-left), on the core sphere's near side. Past the silhouette —
+    /// the ball's swell at the rim — it's the rim's nearest point, so a
+    /// click anywhere on the ball the user sees pokes it; nil off the ball's
+    /// drawn disc (`hitRadius`), where there's no ball to hit.
     public static func surfaceDirection(
         at point: CGPoint, spinTime: Double, viewSize: CGSize, rotationSpeed: Float = OrbLook.rotationSpeed,
         rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
@@ -137,8 +140,9 @@ extension OrbGeometry {
         let x = Float(Double(point.x - viewSize.width / 2) / pointsPerUnit)
         let y = Float(Double(point.y - viewSize.height / 2) / pointsPerUnit)
         let r2 = x * x + y * y
-        guard r2 < 1 else { return nil }
-        let world = SIMD4<Float>(x, y, (1 - r2).squareRoot(), 0)
+        let disc = 1 + hitMargin
+        guard r2 < disc * disc else { return nil }
+        let world = SIMD4<Float>(x, y, r2 < 1 ? (1 - r2).squareRoot() : 0, 0)
         let model = OrbRenderer.modelMatrix(spinTime: spinTime, rotationSpeed: rotationSpeed, rotation: rotation)
         let object = model.transpose * world
         return simd_normalize(SIMD3<Float>(object.x, object.y, object.z))
